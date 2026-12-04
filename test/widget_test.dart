@@ -11,8 +11,6 @@ void main() {
   testWidgets('Windows UI uses routing-engine language and native chrome', (
     tester,
   ) async {
-    debugDefaultTargetPlatformOverride = TargetPlatform.windows;
-    addTearDown(() => debugDefaultTargetPlatformOverride = null);
     tester.view.physicalSize = const Size(1180, 760);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
@@ -32,7 +30,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Windows Routing Engine'), findsOneWidget);
     expect(find.text('Launch at login'), findsNothing);
-  });
+  }, variant: const TargetPlatformVariant({TargetPlatform.windows}));
 
   testWidgets('macOS launch at login switch changes the native setting', (
     tester,
