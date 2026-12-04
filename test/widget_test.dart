@@ -3,11 +3,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:netpilot_desktop/app/netpilot_app.dart';
 import 'package:netpilot_desktop/core/models/routing_rule.dart';
-import 'package:netpilot_desktop/core/models/app_routing_rule.dart';
 import 'package:netpilot_desktop/core/platform/network_platform.dart';
-import 'package:netpilot_desktop/core/platform/app_routing_platform.dart';
-import 'package:netpilot_desktop/features/app_routing/data/app_rules_repository.dart';
-import 'package:netpilot_desktop/features/app_routing/domain/app_routing_controller.dart';
 import 'package:netpilot_desktop/features/routing_rules/data/rules_repository.dart';
 import 'package:netpilot_desktop/features/routing_rules/domain/netpilot_controller.dart';
 
@@ -16,6 +12,7 @@ void main() {
     tester,
   ) async {
     debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
     tester.view.physicalSize = const Size(1180, 760);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
@@ -25,29 +22,15 @@ void main() {
       platform: FakeNetworkPlatform(),
       rulesRepository: MemoryRulesRepository(),
     );
-    final appController = AppRoutingController(
-      platform: FakeAppRoutingPlatform(),
-      repository: MemoryAppRulesRepository(),
-      interfacesProvider: () => controller.interfaces,
-      hostPlatform: AppRoutingHostPlatform.windows,
-    );
-    await tester.pumpWidget(
-      NetPilotApp(controller: controller, appRoutingController: appController),
-    );
+    await tester.pumpWidget(NetPilotApp(controller: controller));
     await controller.start();
-    await appController.start();
     await tester.pumpAndSettle();
 
     expect(find.byTooltip('Close'), findsNothing);
-    debugDefaultTargetPlatformOverride = null;
-    await tester.tap(find.text('Apps'));
-    await tester.pumpAndSettle();
-    expect(find.textContaining('Windows Routing Engine'), findsOneWidget);
-    expect(find.textContaining('Win32 applications'), findsOneWidget);
+    expect(find.text('Apps'), findsNothing);
     await tester.tap(find.text('Settings'));
     await tester.pumpAndSettle();
-    expect(find.text('WFP Driver'), findsOneWidget);
-    expect(find.text('Windows Service'), findsOneWidget);
+    expect(find.text('Windows Routing Engine'), findsOneWidget);
     expect(find.text('Launch at login'), findsNothing);
   });
 
@@ -66,16 +49,8 @@ void main() {
       platform: platform,
       rulesRepository: MemoryRulesRepository(),
     );
-    final appController = AppRoutingController(
-      platform: FakeAppRoutingPlatform(),
-      repository: MemoryAppRulesRepository(),
-      interfacesProvider: () => controller.interfaces,
-    );
-    await tester.pumpWidget(
-      NetPilotApp(controller: controller, appRoutingController: appController),
-    );
+    await tester.pumpWidget(NetPilotApp(controller: controller));
     await controller.start();
-    await appController.start();
     await tester.pumpAndSettle();
 
     await tester.tap(find.text('Settings'));
@@ -101,16 +76,8 @@ void main() {
       platform: FakeNetworkPlatform(),
       rulesRepository: MemoryRulesRepository(),
     );
-    final appController = AppRoutingController(
-      platform: FakeAppRoutingPlatform(),
-      repository: MemoryAppRulesRepository(),
-      interfacesProvider: () => controller.interfaces,
-    );
-    await tester.pumpWidget(
-      NetPilotApp(controller: controller, appRoutingController: appController),
-    );
+    await tester.pumpWidget(NetPilotApp(controller: controller));
     await controller.start();
-    await appController.start();
     await tester.pumpAndSettle();
     await tester.tap(find.text('Settings'));
     await tester.pumpAndSettle();
@@ -119,7 +86,6 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('custom-routing-switch')));
     await tester.pumpAndSettle();
     expect(find.textContaining('System Default is active'), findsOneWidget);
-    expect(appController.globalRoutingEnabled, isFalse);
   });
 
   testWidgets('Settings warns when system routes could not be removed', (
@@ -134,16 +100,8 @@ void main() {
       platform: platform,
       rulesRepository: MemoryRulesRepository(),
     );
-    final appController = AppRoutingController(
-      platform: FakeAppRoutingPlatform(),
-      repository: MemoryAppRulesRepository(),
-      interfacesProvider: () => controller.interfaces,
-    );
-    await tester.pumpWidget(
-      NetPilotApp(controller: controller, appRoutingController: appController),
-    );
+    await tester.pumpWidget(NetPilotApp(controller: controller));
     await controller.start();
-    await appController.start();
     await tester.pumpAndSettle();
     await tester.tap(find.text('Settings'));
     await tester.pumpAndSettle();
@@ -165,16 +123,8 @@ void main() {
       rulesRepository: MemoryRulesRepository(),
     );
 
-    final appController = AppRoutingController(
-      platform: FakeAppRoutingPlatform(),
-      repository: MemoryAppRulesRepository(),
-      interfacesProvider: () => controller.interfaces,
-    );
-    await tester.pumpWidget(
-      NetPilotApp(controller: controller, appRoutingController: appController),
-    );
+    await tester.pumpWidget(NetPilotApp(controller: controller));
     await controller.start();
-    await appController.start();
     await tester.pumpAndSettle();
 
     final app = tester.widget<MaterialApp>(find.byType(MaterialApp));
@@ -256,16 +206,8 @@ void main() {
     );
     addTearDown(controller.dispose);
 
-    final appController = AppRoutingController(
-      platform: FakeAppRoutingPlatform(),
-      repository: MemoryAppRulesRepository(),
-      interfacesProvider: () => controller.interfaces,
-    );
-    await tester.pumpWidget(
-      NetPilotApp(controller: controller, appRoutingController: appController),
-    );
+    await tester.pumpWidget(NetPilotApp(controller: controller));
     await controller.start();
-    await appController.start();
     await tester.pumpAndSettle();
 
     await tester.tap(find.byKey(const ValueKey('subrules-parent')));
@@ -278,58 +220,58 @@ void main() {
     expect(controller.rules.single.subRules.single.enabled, isFalse);
   });
 
-  testWidgets('Apps tab shows multiple rules and marks changes pending', (
+  testWidgets('creates, expands, and edits a mixed destination group', (
     tester,
   ) async {
     tester.view.physicalSize = const Size(1180, 760);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
-
     final controller = NetPilotController(
-      platform: FakeNetworkPlatform(),
+      platform: FakeNetworkPlatform(
+        resolveMap: {
+          'relay.example.test': ['203.0.113.91'],
+        },
+      ),
       rulesRepository: MemoryRulesRepository(),
     );
-    final appRepository = MemoryAppRulesRepository();
-    appRepository.state = StoredAppRoutingState(
-      masterEnabled: true,
-      rules: [
-        for (final name in ['Browser', 'Messenger'])
-          AppRoutingRule(
-            id: name,
-            displayName: name,
-            bundlePath: '/Applications/$name.app',
-            bundleIdentifier: 'example.${name.toLowerCase()}',
-            signingIdentifier: 'example.${name.toLowerCase()}',
-            teamIdentifier: 'TEAM123',
-            interfaceId: 'en0',
-            enabled: true,
-            failurePolicy: AppRoutingFailurePolicy.block,
-            updatedAt: DateTime(2026),
-          ),
-      ],
-    );
-    final appController = AppRoutingController(
-      platform: FakeAppRoutingPlatform(),
-      repository: appRepository,
-      interfacesProvider: () => controller.interfaces,
-    );
-
-    await tester.pumpWidget(
-      NetPilotApp(controller: controller, appRoutingController: appController),
-    );
+    addTearDown(controller.dispose);
     await controller.start();
-    await appController.start();
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Apps'));
+    await tester.pumpWidget(NetPilotApp(controller: controller));
     await tester.pumpAndSettle();
 
-    expect(find.text('Browser'), findsOneWidget);
-    expect(find.text('Messenger'), findsOneWidget);
-    expect(find.text('Pending changes'), findsOneWidget);
-    await tester.tap(find.byKey(const ValueKey('app-rule-toggle-Browser')));
+    expect(find.text('Apps'), findsNothing);
+    await tester.tap(find.text('Add group'));
     await tester.pumpAndSettle();
-    expect(appController.rules.first.enabled, isFalse);
+    await tester.enterText(find.byKey(const ValueKey('group-name')), 'Dota 2');
+    await tester.enterText(
+      find.byKey(const ValueKey('group-destinations')),
+      '198.51.100.1\nrelay.example.test',
+    );
+    await tester.tap(find.text('Save & apply'));
+    await tester.pumpAndSettle();
+
+    final group = controller.rules.single;
+    expect(find.text('Dota 2'), findsOneWidget);
+    expect(find.text('relay.example.test'), findsNothing);
+    await tester.tap(find.byKey(ValueKey('subrules-${group.id}')));
+    await tester.pumpAndSettle();
+    expect(find.text('Domains'), findsOneWidget);
+    expect(find.text('IPv4 addresses'), findsOneWidget);
+    expect(find.text('relay.example.test'), findsOneWidget);
+    expect(find.text('198.51.100.1'), findsOneWidget);
+
+    await tester.tap(find.byTooltip('Edit group'));
+    await tester.pumpAndSettle();
+    expect(find.text('198.51.100.1\nrelay.example.test'), findsOneWidget);
+    await tester.enterText(
+      find.byKey(const ValueKey('group-destinations')),
+      '198.51.100.2\nrelay.example.test',
+    );
+    await tester.tap(find.text('Save & apply'));
+    await tester.pumpAndSettle();
+    expect(find.text('198.51.100.1'), findsNothing);
+    expect(find.text('198.51.100.2'), findsOneWidget);
   });
 }
 

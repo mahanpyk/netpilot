@@ -163,6 +163,7 @@ class RouteReconciler {
       DestinationKind.ipv4 => ['$destination/32'],
       DestinationKind.hostname ||
       DestinationKind.url => [for (final ip in resolvedIps) '$ip/32'],
+      DestinationKind.group => <String>[],
     };
     return [
       for (final cidr in cidrs)

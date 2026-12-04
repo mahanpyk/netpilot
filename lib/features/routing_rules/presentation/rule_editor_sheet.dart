@@ -6,10 +6,16 @@ import '../../../core/utils/destination_parser.dart';
 import '../domain/netpilot_controller.dart';
 
 class RuleEditorSheet extends StatefulWidget {
-  const RuleEditorSheet({super.key, required this.controller, this.existing});
+  const RuleEditorSheet({
+    super.key,
+    required this.controller,
+    this.existing,
+    this.createGroup = false,
+  });
 
   final NetPilotController controller;
   final RoutingRule? existing;
+  final bool createGroup;
 
   @override
   State<RuleEditorSheet> createState() => _RuleEditorSheetState();
@@ -27,27 +33,43 @@ class _RuleEditorSheetState extends State<RuleEditorSheet> {
   bool _saving = false;
   bool _scanningDependencies = false;
 
+  bool get _isGroup =>
+      widget.createGroup || (widget.existing?.canEditAsGroup ?? false);
+
   @override
   void initState() {
     super.initState();
     final existing = widget.existing;
-    _destination = TextEditingController(text: existing?.rawDestination ?? '');
-    _label = TextEditingController(text: existing?.label ?? '');
+    _destination = TextEditingController(
+      text: _isGroup && existing != null
+          ? [
+              if (!existing.isGroup) existing.normalizedDestination,
+              for (final member in existing.subRules) member.destination,
+            ].join('\n')
+          : existing?.rawDestination,
+    );
+    _label = TextEditingController(
+      text: existing?.label ?? (_isGroup ? existing?.rawDestination : null),
+    );
     _hostIpv4 = TextEditingController(text: existing?.hostIpv4 ?? '');
     _manageHostname =
         widget.controller.supportsHostMappings &&
         (existing == null || existing.hostIpv4 != null);
-    _interfaceId =
-        existing?.interfaceId ??
-        widget.controller.activeInterfaces
-            .where((i) => i.kind == NetworkInterfaceKind.ethernet)
-            .map((i) => i.nativeId)
-            .cast<String?>()
-            .firstWhere((_) => true, orElse: () => null) ??
-        widget.controller.activeInterfaces
-            .map((i) => i.nativeId)
-            .cast<String?>()
-            .firstWhere((_) => true, orElse: () => null);
+    final interfaces = widget.controller.activeInterfaces;
+    _interfaceId = existing == null
+        ? (interfaces
+                      .where((i) => i.kind == NetworkInterfaceKind.ethernet)
+                      .firstOrNull ??
+                  interfaces.firstOrNull)
+              ?.id
+        : interfaces
+              .where(
+                (i) =>
+                    i.id == existing.interfaceId ||
+                    i.interfaceName == existing.interfaceId,
+              )
+              .firstOrNull
+              ?.id;
     _previewIps = existing?.resolvedIps ?? [];
   }
 
@@ -108,8 +130,9 @@ class _RuleEditorSheetState extends State<RuleEditorSheet> {
   }
 
   Future<void> _save() async {
-    if (_interfaceId == null) {
-      setState(() => _error = 'Select a LAN interface');
+    final interfaceId = _interfaceId;
+    if (interfaceId == null) {
+      setState(() => _error = 'Select a connected network.');
       return;
     }
     setState(() {
@@ -117,23 +140,16 @@ class _RuleEditorSheetState extends State<RuleEditorSheet> {
       _error = null;
     });
     try {
-      final parsed = widget.controller.previewDestination(_destination.text);
-      final isHostname =
-          (parsed.kind == DestinationKind.hostname ||
-              parsed.kind == DestinationKind.url) &&
-          !const DestinationParser().isIpv4(parsed.normalized);
-      if (parsed.kind == DestinationKind.url) {
-        setState(() => _scanningDependencies = true);
+      if (_isGroup) {
+        await widget.controller.upsertGroup(
+          id: widget.existing?.id,
+          name: _label.text,
+          destinations: _destination.text,
+          interfaceId: interfaceId,
+        );
+      } else {
+        await _saveSingleDestination(interfaceId);
       }
-      await widget.controller.upsertRule(
-        id: widget.existing?.id,
-        rawDestination: _destination.text,
-        interfaceId: _interfaceId!,
-        label: _label.text.trim().isEmpty ? null : _label.text.trim(),
-        enabled: widget.existing?.enabled ?? true,
-        hostIpv4: isHostname && _manageHostname ? _hostIpv4.text : null,
-        manageHostname: isHostname && _manageHostname,
-      );
       if (mounted) Navigator.of(context).pop();
     } on DestinationParseException catch (e) {
       if (mounted) setState(() => _error = e.message);
@@ -149,19 +165,41 @@ class _RuleEditorSheetState extends State<RuleEditorSheet> {
     }
   }
 
+  Future<void> _saveSingleDestination(String interfaceId) async {
+    final parsed = widget.controller.previewDestination(_destination.text);
+    final isHostname =
+        (parsed.kind == DestinationKind.hostname ||
+            parsed.kind == DestinationKind.url) &&
+        !const DestinationParser().isIpv4(parsed.normalized);
+    if (parsed.kind == DestinationKind.url) {
+      setState(() => _scanningDependencies = true);
+    }
+    await widget.controller.upsertRule(
+      id: widget.existing?.id,
+      rawDestination: _destination.text,
+      interfaceId: interfaceId,
+      label: _label.text.trim().isEmpty ? null : _label.text.trim(),
+      enabled: widget.existing?.enabled ?? true,
+      hostIpv4: isHostname && _manageHostname ? _hostIpv4.text : null,
+      manageHostname: isHostname && _manageHostname,
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final ifaces = widget.controller.activeInterfaces;
     final bottom = MediaQuery.viewInsetsOf(context).bottom;
     var isHostname = false;
-    try {
-      final parsed = widget.controller.previewDestination(_destination.text);
-      isHostname =
-          (parsed.kind == DestinationKind.hostname ||
-              parsed.kind == DestinationKind.url) &&
-          !const DestinationParser().isIpv4(parsed.normalized);
-    } on DestinationParseException {
-      // Show the DNS controls once a valid hostname has been entered.
+    if (!_isGroup) {
+      try {
+        final parsed = widget.controller.previewDestination(_destination.text);
+        isHostname =
+            (parsed.kind == DestinationKind.hostname ||
+                parsed.kind == DestinationKind.url) &&
+            !const DestinationParser().isIpv4(parsed.normalized);
+      } on DestinationParseException {
+        // Show the DNS controls once a valid hostname has been entered.
+      }
     }
     return SingleChildScrollView(
       child: Padding(
@@ -170,38 +208,65 @@ class _RuleEditorSheetState extends State<RuleEditorSheet> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Text(
-              widget.existing == null
-                  ? 'Add routing rule'
-                  : 'Edit routing rule',
-              style: Theme.of(context).textTheme.titleLarge,
-            ),
+            Text(switch ((_isGroup, widget.existing == null)) {
+              (true, true) => 'Add destination group',
+              (true, false) => 'Edit destination group',
+              (false, true) => 'Add routing rule',
+              (false, false) => 'Edit routing rule',
+            }, style: Theme.of(context).textTheme.titleLarge),
             const SizedBox(height: 12),
-            TextField(
-              controller: _destination,
-              enabled: !_saving,
-              decoration: const InputDecoration(
-                labelText: 'Destination',
-                hintText: 'intranet.company.local or 10.0.0.0/8 or https://…',
+            if (_isGroup) ...[
+              TextField(
+                key: const ValueKey('group-name'),
+                controller: _label,
+                enabled: !_saving,
+                decoration: const InputDecoration(labelText: 'Group name'),
               ),
-              onChanged: (_) => setState(() {}),
-            ),
-            const SizedBox(height: 10),
-            TextField(
-              controller: _label,
-              enabled: !_saving,
-              decoration: const InputDecoration(labelText: 'Label (optional)'),
-            ),
+              const SizedBox(height: 10),
+              TextField(
+                key: const ValueKey('group-destinations'),
+                controller: _destination,
+                enabled: !_saving,
+                minLines: 5,
+                maxLines: 8,
+                autocorrect: false,
+                decoration: const InputDecoration(
+                  labelText: 'Domains and IPv4 addresses',
+                  helperText:
+                      'Paste a list separated by lines, spaces, or commas.',
+                  alignLabelWithHint: true,
+                ),
+              ),
+            ] else ...[
+              TextField(
+                controller: _destination,
+                enabled: !_saving,
+                decoration: const InputDecoration(
+                  labelText: 'Destination',
+                  hintText: 'intranet.company.local or 10.0.0.0/8 or https://…',
+                ),
+                onChanged: (_) => setState(() {}),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: _label,
+                enabled: !_saving,
+                decoration: const InputDecoration(
+                  labelText: 'Label (optional)',
+                ),
+              ),
+            ],
             const SizedBox(height: 10),
             DropdownButtonFormField<String>(
               initialValue: _interfaceId,
+              isExpanded: true,
               decoration: const InputDecoration(
                 labelText: 'Send via interface',
               ),
               items: ifaces
                   .map(
                     (i) => DropdownMenuItem(
-                      value: i.nativeId,
+                      value: i.id,
                       child: Text(
                         '${i.name.isEmpty ? i.interfaceName : i.name} (${i.interfaceName})'
                         '${i.isDefaultRoute ? ' · default' : ''}',
@@ -241,29 +306,30 @@ class _RuleEditorSheetState extends State<RuleEditorSheet> {
                 ),
               const SizedBox(height: 12),
             ],
-            Row(
-              children: [
-                OutlinedButton.icon(
-                  onPressed: _resolving || _saving ? null : _preview,
-                  icon: _resolving
-                      ? const SizedBox(
-                          width: 14,
-                          height: 14,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      : const Icon(Icons.travel_explore),
-                  label: const Text('Resolve preview'),
-                ),
-                const SizedBox(width: 12),
-                if (_previewIps.isNotEmpty)
-                  Expanded(
-                    child: Text(
-                      '→ ${_previewIps.join(', ')}',
-                      style: Theme.of(context).textTheme.bodySmall,
-                    ),
+            if (!_isGroup)
+              Row(
+                children: [
+                  OutlinedButton.icon(
+                    onPressed: _resolving || _saving ? null : _preview,
+                    icon: _resolving
+                        ? const SizedBox(
+                            width: 14,
+                            height: 14,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.travel_explore),
+                    label: const Text('Resolve preview'),
                   ),
-              ],
-            ),
+                  const SizedBox(width: 12),
+                  if (_previewIps.isNotEmpty)
+                    Expanded(
+                      child: Text(
+                        '→ ${_previewIps.join(', ')}',
+                        style: Theme.of(context).textTheme.bodySmall,
+                      ),
+                    ),
+                ],
+              ),
             if (_error != null) ...[
               const SizedBox(height: 8),
               Text(

@@ -12,11 +12,11 @@ abstract class RulesRepository {
 
 class FileRulesRepository implements RulesRepository {
   FileRulesRepository({Future<Directory> Function()? directoryProvider})
-      : _directoryProvider =
-            directoryProvider ?? getApplicationSupportDirectory;
+    : _directoryProvider = directoryProvider ?? getApplicationSupportDirectory;
 
   final Future<Directory> Function() _directoryProvider;
   static const _fileName = 'netpilot_rules.json';
+  Future<void> _writes = Future<void>.value();
 
   Future<File> _file() async {
     final dir = await _directoryProvider();
@@ -41,12 +41,22 @@ class FileRulesRepository implements RulesRepository {
   }
 
   @override
-  Future<void> save(List<RoutingRule> rules) async {
-    final file = await _file();
-    final payload = rules.map((r) => r.toJson()).toList();
-    await file.writeAsString(
-      const JsonEncoder.withIndent('  ').convert(payload),
-    );
+  Future<void> save(List<RoutingRule> rules) {
+    final payload = const JsonEncoder.withIndent('  ')
+        .convert(rules.map((rule) => rule.toJson()).toList());
+    final write = _writes.then((_) async {
+      final file = await _file();
+      final stagingDir = await file.parent.createTemp('.netpilot-rules-');
+      try {
+        final stagingFile = File('${stagingDir.path}/$_fileName');
+        await stagingFile.writeAsString(payload, flush: true);
+        await stagingFile.rename(file.path);
+      } finally {
+        await stagingDir.delete(recursive: true);
+      }
+    });
+    _writes = write.catchError((Object _, StackTrace _) {});
+    return write;
   }
 }
 

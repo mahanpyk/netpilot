@@ -8,8 +8,13 @@ here. Consolidate routine fixes into milestones; use Git history for details.
 The original `AGENTS.md` says Windows is deferred, but the user's later
 explicit Windows parity request superseded that scope note for this branch.
 
-## Current state and next gate (2026-11-07)
+## Current state and next gate (2026-12-04)
 
+- Rules can contain a named group of domains and IPv4 addresses with one
+  selected network. Use **Add group** to paste or edit a list, then expand the
+  group to view each destination and its own toggle. The Apps tab is deferred
+  and the Flutter app does not load or apply per-app rules. Its previous
+  implementation remains in source for future work.
 - Destination-rule Import / Export is published in `v1.0.1-test.6`
   (app `1.0.1+5`). Settings → Site transfer
   has native JSON open/save dialogs, an import preview with explicit
@@ -214,10 +219,9 @@ explicit Windows parity request superseded that scope note for this branch.
 NetPilot helps developers who are connected to **Wi‑Fi (internet)** and **company LAN (intranet)** at the same time. Default macOS service order may send all traffic via Wi‑Fi, so intranet hosts become unreachable. NetPilot lets the user:
 
 1. See currently active network interfaces.
-2. Define destination rules (hostname / URL / IP / CIDR).
+2. Define destination rules (hostname / URL / IP / CIDR) or named groups of
+   domains and IPv4 addresses.
 3. Force those destinations out the chosen LAN interface via specific routes — without flipping service order.
-4. Pin all IPv4 TCP/UDP traffic from selected macOS apps or Windows Win32 EXEs
-   to a physical Wi-Fi or Ethernet interface with per-rule block/fallback behavior.
 
 ## Scope (MVP / v1)
 
@@ -227,8 +231,8 @@ NetPilot helps developers who are connected to **Wi‑Fi (internet)** and **comp
 | IPv4 | IPv6 |
 | Hostname, URL (hostname only), IPv4, CIDR | URL path-based routing |
 | Route reconcile via privileged helper | TLS MITM / HTTPS path inspection |
-| Local destination and application rule persistence | Cloud sync / accounts |
-| Per-app TCP/UDP (including QUIC) transparent relay | ICMP, raw IP, IPv6, TLS inspection, MSIX/UWP |
+| Local destination rule and group persistence | Cloud sync / accounts |
+| Hostname and IPv4 groups | Per-app routing, ICMP, raw IP, TLS inspection |
 | Desktop UI and macOS menu bar controls | Menu-bar-only UI |
 
 ## Architecture overview
@@ -243,7 +247,7 @@ Flutter UI
 ```
 
 ```text
-Apps tab → AppRoutingController → appRouting Method/Event channels
+Deferred App Routing implementation → AppRoutingController → appRouting Method/Event channels
   → AppInspector (code-signing integration gate)
   → OSSystemExtensionManager + NETransparentProxyManager
   → NetPilotTransparentProxy.systemextension
@@ -465,6 +469,15 @@ Runtime flow/byte/error metrics are returned separately by the provider.
 - Rule JSON now includes `subRules`, `dependencyScanStatus`, and
   `dependencyScanError`. Missing fields default to an empty/not-applicable scan,
   so existing rule files load without migration.
+- A destination group uses `kind: group`, a rule label, and `subRules` for all
+  members. It contributes no parent route. Domains use the selected network's
+  DNS, literal IPv4 addresses produce `/32` routes, and both share the
+  existing reconciliation and conflict checks. A group can contain up to 256
+  distinct destinations. Editing retains member IDs and toggles for matching
+  entries. Existing hostname or IPv4 rules with sub-rules and no LAN mapping
+  can be edited as groups, with the original destination included in the edit
+  list. URL dependency scans retain their existing behavior. Rule saves are
+  serialized and replace the on-disk JSON atomically.
 - `path_provider_foundation` 2.6.0 uses Dart native assets/FFI on macOS;
   it no longer registers a Flutter plugin or installs a CocoaPod. Flutter
   generates the native asset build integration; the JSON persistence format
@@ -478,8 +491,13 @@ Runtime flow/byte/error metrics are returned separately by the provider.
   (source identifier), `enabled`, `hostIpv4` (nullable), and `dependencies`
   (`destination` plus `enabled`). The destination parser derives kinds and
   normalized hosts; runtime IDs, resolved DNS answers, errors, and applied
-  status are excluded. Application rules and global settings are outside this
-  backup format; local persistence formats are unchanged.
+  status are excluded. Application rules and global settings are outside
+  this backup format.
+- Backups containing groups use version `2`. Group objects use `group: true`
+  and a required `label`, and carry their destinations in `dependencies`.
+  Ordinary rules retain their version `1` fields. The importer accepts both
+  versions and skips a group if its name already exists on the target network,
+  ignoring case. Backups without groups still export as version `1`.
 - Import validates the entire document before any persistence or route change:
   maximum 5 MiB, 1000 parent rules, 256 dependencies per rule, 10000 total
   dependencies, and 4096 characters per input/name. Unsupported versions,
@@ -880,6 +898,15 @@ CI build must not be reported as successful split-tunneling integration.
 | IPv6 | Not started |
 
 ## Changelog
+
+- **2026-12-04 — Destination groups.** Added editable, expandable hostname
+  and IPv4 groups in Rules, including grouped backup and restore. Deferred the
+  Apps tab and disconnected its controller from app startup. Added tests for
+  a 182-address group, route changes, legacy rules, and the editor flow. The
+  group tests first failed because the controller and group kind were absent.
+  The full Flutter suite then passed 93 tests with 81.6% line coverage. Flutter
+  3.50.1 analysis reported the same 13 informational diagnostics as the base
+  branch, and an isolated unsigned macOS Debug Xcode build passed.
 
 - **2026-11-07 — Published v1.0.1-test.6.** Source `d6c4aa2` was committed
   on develop and merged to main as tagged commit `2b600ef`. CI run

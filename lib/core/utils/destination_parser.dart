@@ -33,6 +33,7 @@ class DestinationParser {
     r'^(?=.{1,253}$)(?!-)[A-Za-z0-9-]{1,63}(?<!-)'
     r'(?:\.(?!-)[A-Za-z0-9-]{1,63}(?<!-))*$',
   );
+  static final _dottedNumber = RegExp(r'^\d+\.\d+\.\d+\.\d+$');
 
   ParsedDestination parse(String input) {
     final raw = input.trim();
@@ -109,6 +110,26 @@ class DestinationParser {
     );
   }
 
+  ParsedDestination parseGroupMember(String input) {
+    final parsed = parse(input);
+    if (parsed.kind == DestinationKind.hostname) {
+      if (_dottedNumber.hasMatch(parsed.normalized)) {
+        throw DestinationParseException('Invalid IPv4 address: ${parsed.raw}');
+      }
+      return parsed;
+    }
+    if (parsed.kind == DestinationKind.ipv4) {
+      return ParsedDestination(
+        kind: parsed.kind,
+        normalized: parsed.normalized.split('.').map(int.parse).join('.'),
+        raw: parsed.raw,
+      );
+    }
+    throw DestinationParseException(
+      'Use a hostname or IPv4 address in a group: ${parsed.raw}',
+    );
+  }
+
   /// Host / IP destinations become /32 CIDR for the route table.
   String toRouteCidr(ParsedDestination parsed, {String? resolvedIp}) {
     switch (parsed.kind) {
@@ -124,6 +145,8 @@ class DestinationParser {
           );
         }
         return '$resolvedIp/32';
+      case DestinationKind.group:
+        throw DestinationParseException('A group has no parent route.');
     }
   }
 

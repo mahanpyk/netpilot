@@ -4,33 +4,28 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-import '../../core/models/app_routing_rule.dart';
 import '../../core/models/network_interface_info.dart';
 import '../../core/models/routing_rule.dart';
 import '../../core/platform/network_platform.dart';
 import '../network_interfaces/presentation/interface_card.dart';
-import '../app_routing/domain/app_routing_controller.dart';
-import '../app_routing/presentation/apps_view.dart';
 import '../routing_rules/domain/netpilot_controller.dart';
 import '../routing_rules/domain/routing_mode.dart';
 import '../routing_rules/presentation/rule_editor_sheet.dart';
 import '../routing_rules/presentation/rule_tile.dart';
 import '../routing_rules/presentation/rules_transfer_actions.dart';
 
-enum _Tab { rules, apps, networks, settings }
+enum _Tab { rules, networks, settings }
 
 class HomePage extends StatefulWidget {
   const HomePage({
     super.key,
     required this.controller,
-    required this.appRoutingController,
     required this.themeMode,
     required this.onThemeChanged,
     required this.onRoutingModeChanged,
   });
 
   final NetPilotController controller;
-  final AppRoutingController appRoutingController;
   final ThemeMode themeMode;
   final ValueChanged<bool> onThemeChanged;
   final Future<void> Function(RoutingMode mode) onRoutingModeChanged;
@@ -47,13 +42,11 @@ class _HomePageState extends State<HomePage> {
   void initState() {
     super.initState();
     c.addListener(_onChange);
-    widget.appRoutingController.addListener(_onChange);
   }
 
   @override
   void dispose() {
     c.removeListener(_onChange);
-    widget.appRoutingController.removeListener(_onChange);
     super.dispose();
   }
 
@@ -61,12 +54,16 @@ class _HomePageState extends State<HomePage> {
     if (mounted) setState(() {});
   }
 
-  Future<void> _openEditor({RoutingRule? rule}) {
+  Future<void> _openEditor({RoutingRule? rule, bool createGroup = false}) {
     return showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
       showDragHandle: true,
-      builder: (context) => RuleEditorSheet(controller: c, existing: rule),
+      builder: (context) => RuleEditorSheet(
+        controller: c,
+        existing: rule,
+        createGroup: createGroup,
+      ),
     );
   }
 
@@ -101,9 +98,7 @@ class _HomePageState extends State<HomePage> {
                         _Tab.rules => _RulesView(
                           controller: c,
                           onEdit: (rule) => _openEditor(rule: rule),
-                        ),
-                        _Tab.apps => AppsView(
-                          controller: widget.appRoutingController,
+                          onAddGroup: () => _openEditor(createGroup: true),
                         ),
                         _Tab.networks => _NetworksView(
                           interfaces: c.interfaces,
@@ -111,7 +106,6 @@ class _HomePageState extends State<HomePage> {
                         _Tab.settings => _SettingsView(
                           controller: c,
                           helperStatus: c.helperStatus,
-                          appRoutingController: widget.appRoutingController,
                           busy: c.busy,
                           isDark: widget.themeMode == ThemeMode.dark,
                           onTheme: widget.onThemeChanged,
@@ -188,11 +182,6 @@ class _TopBar extends StatelessWidget {
               label: Text('Rules'),
             ),
             ButtonSegment(
-              value: _Tab.apps,
-              icon: Icon(Icons.apps),
-              label: Text('Apps'),
-            ),
-            ButtonSegment(
               value: _Tab.networks,
               icon: Icon(Icons.wifi),
               label: Text('Networks'),
@@ -225,9 +214,14 @@ class _TopBar extends StatelessWidget {
 }
 
 class _RulesView extends StatelessWidget {
-  const _RulesView({required this.controller, required this.onEdit});
+  const _RulesView({
+    required this.controller,
+    required this.onEdit,
+    required this.onAddGroup,
+  });
   final NetPilotController controller;
   final ValueChanged<RoutingRule?> onEdit;
+  final VoidCallback onAddGroup;
 
   String _interfaceLabel(String id) {
     final match = controller.interfaces
@@ -266,6 +260,12 @@ class _RulesView extends StatelessWidget {
                     ],
                   ),
                 ),
+                OutlinedButton.icon(
+                  onPressed: onAddGroup,
+                  icon: const Icon(Icons.create_new_folder_outlined),
+                  label: const Text('Add group'),
+                ),
+                const SizedBox(width: 8),
                 FilledButton.icon(
                   onPressed: () => onEdit(null),
                   icon: const Icon(Icons.add),
@@ -285,6 +285,7 @@ class _RulesView extends StatelessWidget {
                         itemBuilder: (context, index) {
                           final rule = rules[index];
                           return RuleTile(
+                            key: ValueKey(rule.id),
                             rule: rule,
                             interfaceLabel: _interfaceLabel(rule.interfaceId),
                             onEdit: () => onEdit(rule),
@@ -369,7 +370,6 @@ class _SettingsView extends StatelessWidget {
   const _SettingsView({
     required this.controller,
     required this.helperStatus,
-    required this.appRoutingController,
     required this.busy,
     required this.isDark,
     required this.onTheme,
@@ -383,7 +383,6 @@ class _SettingsView extends StatelessWidget {
 
   final NetPilotController controller;
   final HelperStatus helperStatus;
-  final AppRoutingController appRoutingController;
   final bool busy;
   final bool isDark;
   final ValueChanged<bool> onTheme;
@@ -410,12 +409,6 @@ class _SettingsView extends StatelessWidget {
                 style: Theme.of(context).textTheme.headlineMedium,
               ),
               const SizedBox(height: 4),
-              Text(
-                appRoutingController.hostPlatform ==
-                        AppRoutingHostPlatform.windows
-                    ? 'Appearance, Windows Service, and WFP Driver status.'
-                    : 'Appearance and privileged routing helper status.',
-              ),
               const SizedBox(height: 20),
               SwitchListTile.adaptive(
                 key: const ValueKey('custom-routing-switch'),
@@ -466,8 +459,7 @@ class _SettingsView extends StatelessWidget {
                 contentPadding: EdgeInsets.zero,
                 leading: Icon(Icons.security_outlined, color: colors.primary),
                 title: Text(
-                  appRoutingController.hostPlatform ==
-                          AppRoutingHostPlatform.windows
+                  defaultTargetPlatform == TargetPlatform.windows
                       ? 'Windows Routing Engine'
                       : 'Privileged helper',
                 ),
@@ -486,25 +478,6 @@ class _SettingsView extends StatelessWidget {
                         label: const Text('Install / Repair'),
                       ),
               ),
-              if (appRoutingController.hostPlatform ==
-                  AppRoutingHostPlatform.windows) ...[
-                _statusRow(
-                  'Windows Service',
-                  appRoutingController.status.serviceStatus ?? 'unknown',
-                ),
-                _statusRow(
-                  'WFP Driver',
-                  appRoutingController.status.driverStatus ?? 'unknown',
-                ),
-                _statusRow(
-                  'Test Mode',
-                  appRoutingController.status.testMode ? 'enabled' : 'disabled',
-                ),
-                _statusRow(
-                  'Reboot required',
-                  appRoutingController.status.rebootRequired ? 'yes' : 'no',
-                ),
-              ],
               const Divider(height: 32),
               Text(
                 'Site transfer',
@@ -522,13 +495,6 @@ class _SettingsView extends StatelessWidget {
       ),
     );
   }
-
-  Widget _statusRow(String label, String value) => ListTile(
-    dense: true,
-    contentPadding: EdgeInsets.zero,
-    title: Text(label),
-    trailing: Text(value),
-  );
 }
 
 class _WindowControls extends StatelessWidget {

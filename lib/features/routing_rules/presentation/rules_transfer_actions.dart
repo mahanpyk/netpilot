@@ -146,7 +146,7 @@ class _ImportDialogState extends State<_ImportDialog> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                '${widget.rules.length} rule(s) found. Choose a network on this device for each source network. Existing rules are kept; matching destinations on the same network are skipped.',
+                '${widget.rules.length} rule(s) found. Choose a network on this device for each source network. Matching destinations and group names on the same network are skipped.',
               ),
               const SizedBox(height: 16),
               for (final source in sources) ...[
@@ -157,7 +157,11 @@ class _ImportDialogState extends State<_ImportDialog> {
                 Text(
                   widget.rules
                       .where((rule) => rule.interfaceId == source)
-                      .map((rule) => rule.normalizedDestination)
+                      .map(
+                        (rule) => rule.isGroup
+                            ? rule.label!
+                            : rule.normalizedDestination,
+                      )
                       .join(', '),
                   maxLines: 3,
                   overflow: TextOverflow.ellipsis,

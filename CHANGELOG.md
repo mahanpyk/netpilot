@@ -7,6 +7,10 @@ identified separately from features available in downloadable packages.
 
 ## [Unreleased]
 
+- Add named destination groups with bulk entry for domains and IPv4 addresses,
+  per-destination toggles, and group import and export.
+- Remove the Apps tab while per-application routing is deferred.
+
 ## [v1.0.1-test.6] - 2026-11-07
 
 ### Added

@@ -38,6 +38,11 @@ class NetPilotController extends ChangeNotifier {
   final DependencyScanner _dependencyScanner;
   final Uuid _uuid;
   final Duration _resolutionTimeout;
+  static final _groupListHeading = RegExp(
+    r'^[ \t]*(?:IP Addresses|Domains):[ \t]*',
+    caseSensitive: false,
+    multiLine: true,
+  );
   final Map<String, Object> _ruleSaveOperations = {};
   Future<void> _applyChain = Future<void>.value();
 
@@ -401,32 +406,120 @@ class NetPilotController extends ChangeNotifier {
         clearLastError: true,
       );
     }).toList();
-    _rules = List.of(_rules)
-      ..[index] = rule.copyWith(subRules: subRules, updatedAt: DateTime.now());
-    await _rulesRepository.save(_rules);
-    notifyListeners();
+    await _saveRules(
+      List.of(
+        _rules,
+      )..[index] = rule.copyWith(subRules: subRules, updatedAt: DateTime.now()),
+    );
     await applyAll();
+  }
+
+  Future<void> upsertGroup({
+    String? id,
+    required String name,
+    required String destinations,
+    required String interfaceId,
+  }) async {
+    final label = name.trim();
+    if (label.isEmpty || label.length > 4096) {
+      throw DestinationParseException(
+        'Enter a group name of up to 4096 characters.',
+      );
+    }
+    final members = <String>{};
+    final list = destinations.replaceAll(_groupListHeading, '');
+    for (final entry in list.split(RegExp(r'[\s,;]+'))) {
+      if (entry.isEmpty) continue;
+      members.add(_parser.parseGroupMember(entry).normalized);
+      if (members.length > RoutingRule.maxSubRules) {
+        throw DestinationParseException(
+          'A group can contain up to ${RoutingRule.maxSubRules} destinations.',
+        );
+      }
+    }
+    if (members.isEmpty) {
+      throw DestinationParseException('Enter at least one destination.');
+    }
+    if (!_interfaces.any((item) => item.id == interfaceId && item.isActive)) {
+      throw DestinationParseException('Select a connected network.');
+    }
+
+    final ruleId = id ?? _uuid.v4();
+    RoutingRule? currentRule() =>
+        _rules.where((rule) => rule.id == ruleId).firstOrNull;
+    final initial = currentRule();
+    if (id != null && initial == null) return;
+    if (initial != null && !initial.canEditAsGroup) {
+      throw DestinationParseException('This rule cannot be edited as a group.');
+    }
+
+    final operation = Object();
+    _ruleSaveOperations[ruleId] = operation;
+    try {
+      final children = await _resolveGroupMembers(
+        members,
+        interfaceId: interfaceId,
+        previous: initial?.subRules ?? const [],
+      );
+      if (!identical(_ruleSaveOperations[ruleId], operation)) return;
+      final current = currentRule();
+      final rule = RoutingRule(
+        id: ruleId,
+        label: label,
+        rawDestination: '',
+        normalizedDestination: '',
+        kind: DestinationKind.group,
+        interfaceId: interfaceId,
+        enabled: current?.enabled ?? true,
+        resolvedIps: const [],
+        status: RuleStatus.pending,
+        updatedAt: DateTime.now(),
+        subRules: _preserveMemberToggles(children, current),
+      );
+      if (_rules.any(
+        (other) => other.id != ruleId && _sameRuleDestination(rule, other),
+      )) {
+        throw DestinationParseException(
+          'A group with this name already uses the selected network.',
+        );
+      }
+      await _replaceRule(rule);
+      await applyAll();
+    } finally {
+      if (identical(_ruleSaveOperations[ruleId], operation)) {
+        _ruleSaveOperations.remove(ruleId);
+      }
+    }
+  }
+
+  List<RoutingSubRule> _preserveMemberToggles(
+    List<RoutingSubRule> resolved,
+    RoutingRule? current,
+  ) {
+    final byId = {
+      for (final member in current?.subRules ?? const <RoutingSubRule>[])
+        member.id: member.enabled,
+    };
+    return [
+      for (final member in resolved) member.copyWith(enabled: byId[member.id]),
+    ];
   }
 
   Future<void> setRuleEnabled(String id, bool enabled) async {
     final index = _rules.indexWhere((r) => r.id == id);
     if (index < 0) return;
-    _rules = List.of(_rules)
-      ..[index] = _rules[index].copyWith(
-        enabled: enabled,
-        updatedAt: DateTime.now(),
-        status: RuleStatus.pending,
-      );
-    await _rulesRepository.save(_rules);
-    notifyListeners();
+    final rule = _rules[index].copyWith(
+      enabled: enabled,
+      updatedAt: DateTime.now(),
+      status: RuleStatus.pending,
+    );
+    await _replaceRule(rule, existingIndex: index);
     await applyAll();
   }
 
   Future<void> deleteRule(String id) async {
     _ruleSaveOperations.remove(id);
-    _rules = _rules.where((r) => r.id != id).toList();
-    await _rulesRepository.save(_rules);
-    notifyListeners();
+    await _saveRules(_rules.where((r) => r.id != id).toList());
     await applyAll();
   }
 
@@ -451,62 +544,64 @@ class NetPilotController extends ChangeNotifier {
     final additions = <RoutingRule>[];
     for (final rule in imported) {
       final target = interfaceMapping[rule.interfaceId]!;
-      bool duplicate(RoutingRule other) =>
-          other.normalizedDestination == rule.normalizedDestination &&
-          other.interfaceId == target;
+      final mapped = rule.copyWith(interfaceId: target);
+      bool duplicate(RoutingRule other) => _sameRuleDestination(mapped, other);
       if (_rules.any(duplicate) || additions.any(duplicate)) continue;
       final ips = rule.hostIpv4 != null
           ? [rule.hostIpv4!]
           : rule.kind == DestinationKind.ipv4
           ? [rule.normalizedDestination]
-          : rule.kind == DestinationKind.cidr
+          : rule.kind == DestinationKind.cidr || rule.isGroup
           ? <String>[]
           : (await _resolveHost(
               rule.normalizedDestination,
               interfaceId: target,
             )).ips;
-      final children = <RoutingSubRule>[];
-      for (final child in rule.subRules) {
-        children.add(
-          await _refreshSubRule(
-            child.copyWith(id: _uuid.v4()),
-            interfaceId: target,
-          ),
-        );
-      }
+      final children = [
+        for (final child in rule.subRules) child.copyWith(id: _uuid.v4()),
+      ];
       additions.add(
-        rule.copyWith(
+        mapped.copyWith(
           id: _uuid.v4(),
-          interfaceId: target,
           enabled: activate && rule.enabled,
           resolvedIps: ips,
           status: RuleStatus.pending,
           clearLastError: true,
-          subRules: children,
+          subRules: rule.isGroup
+              ? await _resolveGroupMembers(
+                  children.map((child) => child.destination),
+                  interfaceId: target,
+                  previous: children,
+                )
+              : [
+                  for (final child in children)
+                    await _refreshSubRule(child, interfaceId: target),
+                ],
           updatedAt: DateTime.now(),
         ),
       );
     }
     // Recheck after DNS awaits: an editor may have added a matching rule.
     additions.removeWhere(
-      (rule) => _rules.any(
-        (other) =>
-            other.normalizedDestination == rule.normalizedDestination &&
-            other.interfaceId == rule.interfaceId,
-      ),
+      (rule) => _rules.any((other) => _sameRuleDestination(rule, other)),
     );
     if (additions.isEmpty) return 0;
-    final next = [..._rules, ...additions];
-    await _rulesRepository.save(next);
-    _rules = next;
-    notifyListeners();
+    await _saveRules([..._rules, ...additions]);
     await applyAll();
     return additions.length;
   }
 
+  bool _sameRuleDestination(RoutingRule first, RoutingRule second) =>
+      first.interfaceId == second.interfaceId &&
+      first.isGroup == second.isGroup &&
+      (first.isGroup
+          ? first.label?.toLowerCase() == second.label?.toLowerCase()
+          : first.normalizedDestination == second.normalizedDestination);
+
   Future<void> refreshResolutions() async {
-    final next = <RoutingRule>[];
-    for (final rule in _rules) {
+    final snapshot = {for (final rule in _rules) rule.id: rule};
+    final refreshed = <String, RoutingRule>{};
+    for (final rule in snapshot.values) {
       RoutingRule refreshedRule;
       if (rule.hostIpv4 != null) {
         refreshedRule = rule.copyWith(
@@ -535,17 +630,27 @@ class NetPilotController extends ChangeNotifier {
       } else {
         refreshedRule = rule;
       }
-      final refreshedSubRules = <RoutingSubRule>[];
-      for (final subRule in refreshedRule.subRules) {
-        refreshedSubRules.add(
-          await _refreshSubRule(subRule, interfaceId: rule.interfaceId),
-        );
-      }
-      next.add(refreshedRule.copyWith(subRules: refreshedSubRules));
+      final children = refreshedRule.subRules;
+      refreshed[rule.id] = refreshedRule.copyWith(
+        subRules: rule.isGroup
+            ? await _resolveGroupMembers(
+                children.map((child) => child.destination),
+                interfaceId: rule.interfaceId,
+                previous: children,
+              )
+            : [
+                for (final child in children)
+                  await _refreshSubRule(child, interfaceId: rule.interfaceId),
+              ],
+      );
     }
-    _rules = next;
-    await _rulesRepository.save(_rules);
-    notifyListeners();
+    await _saveRules([
+      for (final current in _rules)
+        if (snapshot[current.id]?.updatedAt == current.updatedAt)
+          refreshed[current.id]!
+        else
+          current,
+    ]);
     await applyAll();
   }
 
@@ -692,6 +797,7 @@ class NetPilotController extends ChangeNotifier {
           DestinationKind.ipv4 => ['$destination/32'],
           DestinationKind.hostname ||
           DestinationKind.url => [for (final ip in resolvedIps) '$ip/32'],
+          DestinationKind.group => <String>[],
         };
         for (final cidr in cidrs) {
           final check = checksByRoute['$cidr|$interfaceId'];
@@ -792,6 +898,33 @@ class NetPilotController extends ChangeNotifier {
             clearLastError: true,
           );
         }).toList();
+        if (rule.isGroup) {
+          final enabled = subRules.where((member) => member.enabled);
+          final errors = enabled
+              .where((member) => member.status == RuleStatus.error)
+              .length;
+          final unresolved = enabled
+              .where((member) => member.status == RuleStatus.unresolved)
+              .length;
+          final status = errors > 0
+              ? RuleStatus.error
+              : unresolved > 0
+              ? RuleStatus.unresolved
+              : enabled.isEmpty
+              ? RuleStatus.pending
+              : RuleStatus.applied;
+          final message = [
+            if (errors > 0) '$errors destination(s) could not be applied.',
+            if (unresolved > 0)
+              '$unresolved destination(s) could not be resolved.',
+          ].join(' ');
+          return rule.copyWith(
+            status: status,
+            lastError: message.isEmpty ? null : message,
+            clearLastError: message.isEmpty,
+            subRules: subRules,
+          );
+        }
         if (rule.kind == DestinationKind.hostname ||
             rule.kind == DestinationKind.url) {
           if (rule.resolvedIps.isEmpty) {
@@ -941,15 +1074,23 @@ class NetPilotController extends ChangeNotifier {
         (parts[0] == 192 && parts[1] == 168);
   }
 
-  Future<void> _replaceRule(RoutingRule rule, {int? existingIndex}) async {
+  Future<void> _replaceRule(RoutingRule rule, {int? existingIndex}) {
     final index =
         existingIndex ?? _rules.indexWhere((item) => item.id == rule.id);
-    if (index >= 0) {
-      _rules = List.of(_rules)..[index] = rule;
-    } else {
-      _rules = [..._rules, rule];
+    return _saveRules(
+      index >= 0 ? (List.of(_rules)..[index] = rule) : [..._rules, rule],
+    );
+  }
+
+  Future<void> _saveRules(List<RoutingRule> next) async {
+    final previous = _rules;
+    _rules = next;
+    try {
+      await _rulesRepository.save(next);
+    } catch (_) {
+      if (identical(_rules, next)) _rules = previous;
+      rethrow;
     }
-    await _rulesRepository.save(_rules);
     notifyListeners();
   }
 
@@ -971,28 +1112,46 @@ class NetPilotController extends ChangeNotifier {
     List<String> destinations, {
     required String interfaceId,
     required Map<String, RoutingSubRule> previousByDestination,
+    bool keepUnresolved = false,
   }) async {
     var expired = false;
+    final result = <RoutingSubRule>[];
+    RoutingSubRule unresolvedMember(String destination) {
+      final existing = previousByDestination[destination];
+      final isIp = _parser.isIpv4(destination);
+      return RoutingSubRule(
+        id: existing?.id ?? _uuid.v4(),
+        destination: destination,
+        kind: isIp ? DestinationKind.ipv4 : DestinationKind.hostname,
+        enabled: existing?.enabled ?? true,
+        resolvedIps: isIp ? [destination] : const [],
+        status: isIp ? RuleStatus.pending : RuleStatus.unresolved,
+        lastError: isIp ? null : _resolutionError(destination),
+      );
+    }
+
+    Future<RoutingSubRule> resolveMember(String destination) async {
+      try {
+        return await _resolveSubRule(
+          destination,
+          interfaceId: interfaceId,
+          existing: previousByDestination[destination],
+        );
+      } catch (_) {
+        if (!keepUnresolved) rethrow;
+        return unresolvedMember(destination);
+      }
+    }
+
     Future<List<RoutingSubRule>> resolve() async {
-      final result = <RoutingSubRule>[];
       // Resolve a few hosts together rather than accumulating a full DNS wait
       // for every dependency; do not flood the native resolver with all hosts.
       for (var offset = 0; offset < destinations.length; offset += 4) {
         if (expired) break;
-        result.addAll(
-          await Future.wait(
-            destinations
-                .skip(offset)
-                .take(4)
-                .map(
-                  (destination) => _resolveSubRule(
-                    destination,
-                    interfaceId: interfaceId,
-                    existing: previousByDestination[destination],
-                  ),
-                ),
-          ),
+        final batch = await Future.wait(
+          destinations.skip(offset).take(4).map(resolveMember),
         );
+        if (!expired) result.addAll(batch);
       }
       return result;
     }
@@ -1001,12 +1160,31 @@ class NetPilotController extends ChangeNotifier {
       const Duration(seconds: 30),
       onTimeout: () {
         expired = true;
+        if (keepUnresolved) {
+          return [
+            ...result,
+            ...destinations.skip(result.length).map(unresolvedMember),
+          ];
+        }
         throw const DependencyScanException(
           'Dependency DNS resolution timed out. The parent rule was saved.',
         );
       },
     );
   }
+
+  Future<List<RoutingSubRule>> _resolveGroupMembers(
+    Iterable<String> destinations, {
+    required String interfaceId,
+    required List<RoutingSubRule> previous,
+  }) => _resolveDependencies(
+    destinations.toList(),
+    interfaceId: interfaceId,
+    previousByDestination: {
+      for (final member in previous) member.destination: member,
+    },
+    keepUnresolved: true,
+  );
 
   Future<RoutingSubRule> _resolveSubRule(
     String destination, {

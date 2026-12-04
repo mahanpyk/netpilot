@@ -1,6 +1,6 @@
 import 'package:flutter/foundation.dart';
 
-enum DestinationKind { hostname, url, ipv4, cidr }
+enum DestinationKind { hostname, url, ipv4, cidr, group }
 
 enum RuleStatus { pending, applied, unresolved, error }
 
@@ -78,6 +78,8 @@ class RoutingSubRule {
 
 @immutable
 class RoutingRule {
+  static const maxSubRules = 256;
+
   const RoutingRule({
     required this.id,
     required this.rawDestination,
@@ -113,6 +115,14 @@ class RoutingRule {
   final List<RoutingSubRule> subRules;
   final DependencyScanStatus dependencyScanStatus;
   final String? dependencyScanError;
+
+  bool get isGroup => kind == DestinationKind.group;
+
+  bool get canEditAsGroup =>
+      isGroup ||
+      (hostIpv4 == null &&
+          (kind == DestinationKind.hostname || kind == DestinationKind.ipv4) &&
+          subRules.isNotEmpty);
 
   RoutingRule copyWith({
     String? id,
