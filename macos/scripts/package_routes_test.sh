@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Internal Rules-only DMG. Requires a local Apple Development signing identity.
+# Destination-routing DMG. Requires a local Apple Development signing identity.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -12,7 +12,12 @@ fi
 cd "$ROOT"
 # A fresh checkout has no macos/Flutter/ephemeral input/output file lists.
 # Generate Flutter's Xcode configuration before invoking xcodebuild directly.
-flutter build macos --release --config-only
+flutter build macos --release --config-only --no-pub
+if [[ -f macos/Podfile ]]; then
+  (cd macos && pod install)
+fi
+touch macos/Flutter/ephemeral/FlutterInputs.xcfilelist \
+      macos/Flutter/ephemeral/FlutterOutputs.xcfilelist
 mkdir -p build/macos dist
 xcodebuild \
   -workspace macos/Runner.xcworkspace \
@@ -26,18 +31,11 @@ xcodebuild \
 STAGE="$(mktemp -d "$ROOT/build/macos/routes-package.XXXXXX")"
 APP="$STAGE/NetPilot.app"
 ditto build/macos/Build/Products/Release/netpilot_desktop.app "$APP"
-
-# The Network Extension cannot activate without its approved entitlement.
-# The Rules-only app must not ship an unusable extension or claim that entitlement.
-python3 - "$APP" <<'PY'
-from pathlib import Path
-import shutil
-import sys
-
-extension_dir = Path(sys.argv[1]) / "Contents/Library/SystemExtensions"
-if extension_dir.is_dir() and not extension_dir.is_symlink():
-    shutil.rmtree(extension_dir)
-PY
+if [[ -d "$APP/Contents/Library/SystemExtensions" ]] && \
+   [[ -n "$(find "$APP/Contents/Library/SystemExtensions" -mindepth 1 -print -quit)" ]]; then
+  echo "Unexpected System Extension in the destination-only macOS package." >&2
+  exit 1
+fi
 
 # The normal helper build follows the host CPU. Add the other architecture so
 # the test DMG can run on either supported macOS architecture.
@@ -75,14 +73,20 @@ codesign --force --sign "$IDENTITY" \
   --timestamp=none "$HELPER"
 codesign --force --sign "$IDENTITY" \
   --identifier com.netpilot.netpilotDesktop \
-  --entitlements "$ROOT/macos/Runner/RoutesOnly.entitlements" \
+  --entitlements "$ROOT/macos/Runner/Release.entitlements" \
   --options runtime --timestamp=none "$APP"
 codesign --verify --deep --strict "$APP"
 
 ln -s /Applications "$STAGE/Applications"
-STAMP="$(date +%Y%m%d-%H%M)"
-DMG="$ROOT/dist/NetPilot-Rules-Test-$STAMP.dmg"
-hdiutil create -volname 'NetPilot Rules Test' \
+if [[ "${NETPILOT_RELEASE_TAG:-}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+  DMG="$ROOT/dist/NetPilot-${NETPILOT_RELEASE_TAG}-macos.dmg"
+  VOLUME_NAME='NetPilot'
+else
+  STAMP="$(date +%Y%m%d-%H%M)"
+  DMG="$ROOT/dist/NetPilot-Rules-Test-$STAMP.dmg"
+  VOLUME_NAME='NetPilot Rules Test'
+fi
+hdiutil create -volname "$VOLUME_NAME" \
   -srcfolder "$STAGE" -format UDZO -ov "$DMG"
 shasum -a 256 "$DMG"
 python3 - "$STAGE" <<'PY'
@@ -97,5 +101,5 @@ if stage.parent == expected_parent and stage.name.startswith("routes-package."):
 else:
     raise SystemExit(f"Refusing to remove unexpected staging path: {stage}")
 PY
-echo "Internal test DMG: $DMG"
+echo "macOS DMG: $DMG"
 echo "Apple Development signing is not Developer ID notarization; Gatekeeper may reject this DMG on another Mac."

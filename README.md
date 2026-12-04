@@ -4,42 +4,42 @@
 
 **Route selected destinations through a chosen network interface while keeping your usual default connection.** NetPilot is a Flutter desktop app for people connected to two networks at once, such as Wi-Fi for the internet and Ethernet for a company intranet.
 
-[![Tagged test release](https://github.com/mahanpyk/netpilot/actions/workflows/release.yml/badge.svg)](https://github.com/mahanpyk/netpilot/actions/workflows/release.yml) · [Changelog](CHANGELOG.md) · [Test releases](https://github.com/mahanpyk/netpilot/releases) · [Report an issue](https://github.com/mahanpyk/netpilot/issues)
+[![Tagged desktop release](https://github.com/mahanpyk/netpilot/actions/workflows/release.yml/badge.svg)](https://github.com/mahanpyk/netpilot/actions/workflows/release.yml) · [Changelog](CHANGELOG.md) · [Releases](https://github.com/mahanpyk/netpilot/releases) · [Report an issue](https://github.com/mahanpyk/netpilot/issues)
 
-> **Project status:** NetPilot is under active development. The downloadable macOS test DMG supports destination rules but does **not** include per-app routing. Windows packages build in CI, but installation and live routing still need acceptance testing on real Windows machines. These are test builds, not production releases.
+> **Project status:** NetPilot provides destination routing for macOS and Windows. The Windows acceptance checklist tracks live routing across two networks and upgrades from older test packages.
 
 ## Features
 
 | Feature | What it does |
 | --- | --- |
 | Destination rules | Route a hostname, HTTP(S) URL, IPv4 address, or CIDR range through a selected Wi-Fi or Ethernet interface. A URL rule routes by hostname/IP, not by URL path. |
+| Destination groups | Paste domains and IPv4 addresses into a named rule, select a network, then expand the group to manage individual destinations. |
 | URL dependency discovery | On Save, scan a public page's HTML, inline JavaScript, same-origin JavaScript files, and redirects for additional hosts. Show them as independently switchable sub-rules that inherit the parent interface. |
 | Network inventory | Show active interfaces, IPv4 addresses, gateways, DNS servers, and the default route. |
 | LAN hostname mappings (macOS) | Resolve through the selected LAN interface and manage a fixed private hostname-to-IPv4 mapping through the signed helper; manual hosts entries are preserved. |
 | Route diagnostics | Show resolution, route application, conflicts, and helper errors in the app and terminal (`[NetPilot]`). Refresh DNS and reapply existing rules without rescanning the page. |
 | Browser reconnect | After route changes, refresh affected Safari/Chromium networking services on macOS so open tabs can establish new connections over the updated route. Windows has a corresponding implementation awaiting live testing. |
-| Mac menu bar controls (macOS test build) | Keep NetPilot running when its window closes. Left-click the menu icon to reopen it; right-click for Custom Routing / System Default and Quit. The mode switch suspends or restores all custom rules without changing their individual switches. |
-| Launch at login (macOS test build) | Start NetPilot automatically after macOS login when enabled in Settings. macOS may ask you to approve the login item in System Settings. |
-| Per-app routing (development) | Source code for macOS Transparent Proxy and Windows WFP-based routing of selected apps over a physical interface. This is **not available in the macOS test DMG** and has not passed the required signed/live integration gates. |
+| Mac menu bar controls (macOS) | Keep NetPilot running when its window closes. Left-click the menu icon to reopen it; right-click for Custom Routing / System Default and Quit. The mode switch suspends or restores all custom rules without changing their individual switches. |
+| Launch at login (macOS) | Start NetPilot automatically after macOS login when enabled in Settings. macOS may ask you to approve the login item in System Settings. |
 
 NetPilot currently routes **IPv4** traffic. It does not inspect TLS, route by URL path, or provide a VPN. If two sites use the same destination IP, a system-wide destination route cannot send those sites through different interfaces. The dependency scanner uses static analysis; it does not execute JavaScript or scan pages requiring a login.
 
-## Download and try it
+## Download and install
 
-Download the latest assets from [GitHub Releases](https://github.com/mahanpyk/netpilot/releases). Check each release's changelog and `SHA256SUMS.txt` before testing.
+Download the latest assets from [GitHub Releases](https://github.com/mahanpyk/netpilot/releases). Check each release's changelog and `SHA256SUMS.txt` before installing.
 
 ### macOS 14+
 
-1. Download `NetPilot-Rules-Test-*.dmg`, install the app, and open it.
+1. Download `NetPilot-v*-macos.dmg`, install the app, and open it.
 2. In **Settings → Privileged helper**, choose **Install / Repair** and approve the background item if macOS asks. Route changes require this signed helper.
 3. In **Networks**, confirm that the intended interface is active. In **Rules**, choose **Add rule**, enter a destination such as `intranet.example.com` or `10.0.0.0/8`, select the interface, then **Save & apply**.
 4. Inspect the rule's status and the **Diagnostics** panel. Use **Refresh DNS & apply** if a hostname's address changes.
 
-The DMG is signed with an Apple Development certificate, not Developer ID notarized. macOS may require approval in **System Settings → Privacy & Security** on another Mac. App Routing is intentionally unavailable in this package.
+The DMG is signed with an Apple Development certificate, not Developer ID notarized. macOS may require approval in **System Settings → Privacy & Security** on another Mac.
 
 ### Windows 10 22H2 / Windows 11 (x64)
 
-The Windows installer, MSI, portable ZIP, and matching driver test certificate are published for **controlled testing only**. The WFP driver is test-signed; Test Mode, certificate trust, and a reboot are required. Use a disposable VM or test machine and follow the [Windows build and installation guide](windows/README.md) and [two-adapter integration checklist](windows/IntegrationTests/WFP_GATE.md). A successful CI build does not establish that the driver or routes work on your machine.
+The Windows release includes an installer, MSI, and portable ZIP. The installer requires administrator approval to install the privileged route service; no WFP driver or Test Mode is needed. Follow the [Windows build and installation guide](windows/README.md) and [destination-routing acceptance checklist](windows/IntegrationTests/DESTINATION_RULES.md). A successful CI build does not establish that routing works on your machine.
 
 ## Build from source
 
@@ -54,11 +54,11 @@ open macos/Runner.xcworkspace
 fvm flutter run -d macos
 ```
 
-Configure the same Apple Development Team for the Runner and privileged helper in Xcode before testing route changes. An unsigned local build can show the UI and networks, but it cannot validate privileged routing or activate the per-app System Extension. The extension requires approved Network Extension/System Extension entitlements and a suitable provisioning profile; see the [macOS signed integration gate](macos/IntegrationTests/APP_ROUTING.md).
+Configure the same Apple Development Team for the Runner and privileged helper in Xcode before testing route changes. An unsigned local build can show the UI and networks, but it cannot validate privileged routing.
 
 ### Windows
 
-Requirements: Visual Studio 2022 with Desktop C++, Windows SDK and WDK, CMake, Flutter 3.47.4+, and WiX v4. Follow [windows/README.md](windows/README.md) for developer setup, test signing, build commands, and installer creation. The Flutter Runner stays unelevated; only the installed Windows service and WFP driver perform privileged operations.
+Requirements: Visual Studio 2022 with Desktop C++, Windows SDK, CMake, Flutter 3.47.4+, and WiX v4. Follow [windows/README.md](windows/README.md) for build commands and installer creation. The Flutter Runner stays unelevated; only the installed Windows service changes routes.
 
 ## Verify changes
 
@@ -70,7 +70,7 @@ fvm flutter analyze
 fvm flutter test
 ```
 
-On macOS, `flutter build macos --debug` checks the desktop build. On Windows, follow the [Windows guide](windows/README.md) for native CTest, driver, signing, and installer checks. Real route and per-app egress behavior must also be tested on a machine with two usable network interfaces; CI compilation alone is insufficient.
+On macOS, `flutter build macos --debug` checks the desktop build. On Windows, follow the [Windows guide](windows/README.md) for native CTest, service, and installer checks. Real route behavior must also be tested on a machine with two usable network interfaces; CI compilation alone is insufficient.
 
 ## How it works
 
@@ -89,7 +89,7 @@ owned entry; existing manual hosts entries remain untouched, and conflicts are
 reported. No terminal/root shell is needed. A TLS certificate error during a
 dependency scan is reported separately from route verification.
 
-NetPilot stores destination and app rules in the current user's application-support directory. The Flutter UI resolves destinations and reconciles desired routes when rules or interfaces change. On macOS, route mutations go through a signed `SMAppService`/XPC helper; on Windows they go through a validated named pipe to a LocalSystem service. The app does not run arbitrary shell commands from rule input. [HANDOFF.md](HANDOFF.md) documents the native contracts, persistence formats, and current integration gates.
+NetPilot stores destination rules in the current user's application-support directory. The Flutter UI resolves destinations and reconciles desired routes when rules or interfaces change. On macOS, route mutations go through a signed `SMAppService`/XPC helper; on Windows they go through a validated named pipe to a LocalSystem service. The app does not run arbitrary shell commands from rule input. [HANDOFF.md](HANDOFF.md) documents the native contracts, persistence formats, and current integration gates.
 
 URL scans run when a URL rule is saved. They have limits on redirects, script downloads, request duration, and total data. A failed scan leaves the parent destination rule in place and reports the warning. Refreshing DNS does not rescan the page. When multiple rules request the same IP on different interfaces, NetPilot reports a conflict instead of silently choosing one.
 
@@ -108,25 +108,33 @@ individual rules afterward.
 Names, discovered dependencies, their switches, and explicit LAN IPv4 mappings
 are included. DNS is resolved again on the destination device. LAN hostname
 mappings currently require macOS; backups containing them cannot be imported on
-Windows. App routing rules and global settings are not included. Both devices
+Windows. Global settings are not included. Both devices
 need a build that supports this feature.
 
 ## Releases
 
-Pushing an annotated version tag triggers the [release workflow](.github/workflows/release.yml). It runs Flutter checks and builds both platform packages, then creates a GitHub prerelease only if both jobs succeed. Release notes include that version's curated [changelog](CHANGELOG.md) and commits since the previous version tag; rerunning the tag workflow updates its assets and notes.
+Pushing an annotated version tag triggers the [release workflow](.github/workflows/release.yml). It runs Flutter checks and builds both platform packages. A tag such as `v1.2.0-test.1` creates a prerelease; a tag such as `v1.2.0` creates a normal GitHub Release marked latest. Release notes include that version's curated [changelog](CHANGELOG.md) and commits since the previous version tag.
 
 The curated [changelog](CHANGELOG.md) records the significant changes and
-release status for each test version. Update its **Unreleased** section when
+release status for each version. Update its **Unreleased** section when
 making user-visible changes, then move those entries under the next tag.
 
-Maintainers must set `MACOS_CERT_P12_BASE64` and `MACOS_CERT_P12_PASSWORD` as GitHub Actions repository secrets before tagging. The P12 must contain the Apple Development identity used to sign the macOS app and helper. Keep certificates, private keys, and passwords out of Git. Once the intended changes are on `main`, create and push an annotated tag:
+Maintainers must set `MACOS_CERT_P12_BASE64` and `MACOS_CERT_P12_PASSWORD` as GitHub Actions repository secrets before tagging. The P12 must contain the Apple Development identity used to sign the macOS app and helper. Keep certificates, private keys, and passwords out of Git.
+
+For a **stable** tag, update the version in `pubspec.yaml` and move the
+user-visible changes into the matching changelog section. Push the candidate
+to a branch named `codex/release/vMAJOR.MINOR.PATCH` to build both packages.
+Check the artifacts and document any outstanding platform checks before
+merging the same source into `main`. Then push the annotated tag:
 
 ```bash
-git tag -a v1.0.1-test.6 -m "NetPilot v1.0.1-test.6"
-git push origin v1.0.1-test.6
+git tag -a v1.2.0 -m "NetPilot v1.2.0"
+git push origin v1.2.0
 ```
 
-The current workflow produces **test prereleases**. macOS packages are not Developer ID notarized, and Windows packages use a per-run test driver certificate.
+The macOS DMG may require manual Privacy & Security approval. The Windows
+installer uses UAC for its route service. Real two-network and upgrade checks
+are documented in the [Windows acceptance checklist](windows/IntegrationTests/DESTINATION_RULES.md).
 
 ## Contributing and reporting issues
 

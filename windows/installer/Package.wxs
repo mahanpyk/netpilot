@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
-  <Package Name="NetPilot" Manufacturer="NetPilot" Version="1.0.1"
+  <Package Name="NetPilot" Manufacturer="NetPilot" Version="$(var.NetPilotVersion)"
            UpgradeCode="8F36A339-E8AE-4192-A483-D6501F81FC07"
            Scope="perMachine" InstallerVersion="500">
     <MajorUpgrade DowngradeErrorMessage="A newer NetPilot version is installed." />

@@ -12,10 +12,6 @@ class ServiceClient {
   bool ReconcileRoutes(const std::vector<netpilot::RouteSpec>& routes,
                        netpilot::ReconcileResult* result,
                        std::string* error) const;
-  bool ApplyAppRouting(bool master_enabled, const std::string& hash,
-                       const std::vector<netpilot::AppRuleSpec>& rules,
-                       netpilot::ServiceStatus* status,
-                       std::string* error) const;
   bool GetDiagnostics(std::vector<std::string>* lines,
                       std::string* error) const;
 

@@ -106,25 +106,6 @@ bool ServiceClient::ReconcileRoutes(
   return true;
 }
 
-bool ServiceClient::ApplyAppRouting(
-    bool master_enabled, const std::string& hash,
-    const std::vector<netpilot::AppRuleSpec>& rules,
-    netpilot::ServiceStatus* status, std::string* error) const {
-  netpilot::BufferWriter writer;
-  netpilot::EncodeAppRules(master_enabled, hash, rules, &writer);
-  std::vector<uint8_t> response;
-  if (!Call(netpilot::Operation::kApplyAppRouting, writer.bytes(), &response,
-            error)) {
-    return false;
-  }
-  netpilot::BufferReader reader(response);
-  if (!netpilot::DecodeStatus(&reader, status)) {
-    *error = "NetPilot Windows Service returned invalid apply data";
-    return false;
-  }
-  return true;
-}
-
 bool ServiceClient::GetDiagnostics(std::vector<std::string>* lines,
                                    std::string* error) const {
   std::vector<uint8_t> response;

@@ -1,15 +1,33 @@
 # Changelog
 
-Notable changes to NetPilot Desktop are recorded here by version. These are
-**test builds**, not production releases. The repository's tagged release notes
-also include links to individual commits. Features present in source code are
-identified separately from features available in downloadable packages.
+Notable changes to NetPilot Desktop are recorded here by version. Tagged
+release notes also include links to individual commits.
 
 ## [Unreleased]
 
-- Add named destination groups with bulk entry for domains and IPv4 addresses,
-  per-destination toggles, and group import and export.
-- Remove the Apps tab while per-application routing is deferred.
+## [v1.1.0] - 2026-12-05
+
+### Added
+
+- Create named destination groups by pasting domains and IPv4 addresses in one
+  list. Expand a group to review or toggle its members.
+- Import and export destination groups. Existing destination rules and older
+  backups remain supported by this release.
+
+### Changed
+
+- Removed the Apps tab and retired per-app routing. Windows uses a privileged
+  routing service with no WFP driver or Test Mode requirement. macOS uses the
+  signed route helper.
+
+### Installation
+
+- macOS uses Apple Development signing. macOS may require manual approval in
+  Privacy & Security.
+- Windows CI verifies clean service installation and removal. Live routing on
+  physical Windows adapters and upgrades from test-signed builds are pending.
+- Save a pre-upgrade backup before downgrading. Older versions cannot load the
+  new destination group format.
 
 ## [v1.0.1-test.6] - 2026-11-07
 

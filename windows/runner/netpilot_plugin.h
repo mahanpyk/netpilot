@@ -11,7 +11,6 @@
 #include <windows.h>
 
 #include "service_client.h"
-#include "windows_app_inspector.h"
 #include "windows_network.h"
 
 class NetPilotPlugin {
@@ -29,20 +28,12 @@ class NetPilotPlugin {
   void HandleNetworkCall(
       const flutter::MethodCall<Value>& call,
       std::unique_ptr<flutter::MethodResult<Value>> result);
-  void HandleAppRoutingCall(
-      const flutter::MethodCall<Value>& call,
-      std::unique_ptr<flutter::MethodResult<Value>> result);
-  Map StatusMap(const netpilot::ServiceStatus& status) const;
 
   WindowsNetworkInventory inventory_;
-  WindowsAppInspector app_inspector_;
   ServiceClient service_;
   std::unique_ptr<flutter::MethodChannel<Value>> network_channel_;
-  std::unique_ptr<flutter::MethodChannel<Value>> app_channel_;
   std::unique_ptr<flutter::EventChannel<Value>> network_events_channel_;
-  std::unique_ptr<flutter::EventChannel<Value>> app_events_channel_;
   std::unique_ptr<flutter::EventSink<Value>> network_sink_;
-  std::unique_ptr<flutter::EventSink<Value>> app_sink_;
   HWND window_ = nullptr;
 };
 

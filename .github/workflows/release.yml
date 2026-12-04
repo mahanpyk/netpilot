@@ -1,7 +1,9 @@
-name: Tagged test release
+name: Tagged desktop release
 
 on:
   push:
+    branches:
+      - 'codex/release/v*'
     tags:
       - 'v*'
 
@@ -15,15 +17,47 @@ concurrency:
 jobs:
   validate:
     runs-on: ubuntu-latest
+    outputs:
+      release_tag: ${{ steps.version.outputs.release_tag }}
     steps:
+      - name: Check out tagged source
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
       - name: Require a version tag
+        id: version
         env:
-          RELEASE_TAG: ${{ github.ref_name }}
+          REF_NAME: ${{ github.ref_name }}
         run: |
+          RELEASE_TAG="${REF_NAME#codex/release/}"
           if [[ ! "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
             echo "Expected a tag like v0.1.0 or v0.1.0-test.1" >&2
             exit 1
           fi
+          app_version="$(sed -nE 's/^version: ([0-9]+\.[0-9]+\.[0-9]+)\+[0-9]+$/\1/p' pubspec.yaml)"
+          tag_version="${RELEASE_TAG#v}"
+          tag_version="${tag_version%%-*}"
+          if [[ -z "$app_version" || "$app_version" != "$tag_version" ]]; then
+            echo "Tag version $tag_version must match pubspec.yaml version $app_version." >&2
+            exit 1
+          fi
+          if [[ "$GITHUB_REF_TYPE" == tag && "$RELEASE_TAG" != *-* ]]; then
+            if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+              echo "Stable tags must point to a commit merged into main." >&2
+              exit 1
+            fi
+          fi
+          if [[ "$RELEASE_TAG" != *-* ]]; then
+            if ! grep -Fq "## [$RELEASE_TAG]" CHANGELOG.md; then
+              echo "Stable release needs a versioned CHANGELOG.md section." >&2
+              exit 1
+            fi
+          fi
+          echo "release_tag=$RELEASE_TAG" >> "$GITHUB_OUTPUT"
+
+      - name: Test release notes generation
+        run: python3 -m unittest discover -s .github/scripts -p 'test_*.py' -v
 
   windows:
     needs: validate
@@ -90,15 +124,17 @@ jobs:
           echo "NETPILOT_KEYCHAIN_PATH=$KEYCHAIN_PATH" >> "$GITHUB_ENV"
 
       - name: Build and verify Rules-only DMG
+        env:
+          NETPILOT_RELEASE_TAG: ${{ needs.validate.outputs.release_tag }}
         run: macos/scripts/package_routes_test.sh
 
       - name: Upload macOS DMG
         uses: actions/upload-artifact@v4
         with:
-          name: NetPilot-macos-rules-test
+          name: NetPilot-macos-rules
           if-no-files-found: error
           retention-days: 14
-          path: dist/NetPilot-Rules-Test-*.dmg
+          path: dist/NetPilot-*.dmg
 
       - name: Remove temporary signing keychain
         if: always()
@@ -108,7 +144,8 @@ jobs:
           fi
 
   publish:
-    needs: [windows, macos]
+    if: github.ref_type == 'tag'
+    needs: [validate, windows, macos]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -121,20 +158,20 @@ jobs:
       - name: Download macOS build
         uses: actions/download-artifact@v4
         with:
-          name: NetPilot-macos-rules-test
+          name: NetPilot-macos-rules
           path: release/macos
 
       - name: Download Windows build
         uses: actions/download-artifact@v4
         with:
-          name: NetPilot-windows-x64-test
+          name: NetPilot-windows-x64
           path: release/windows
 
       - name: Validate assets and write checksums
         shell: bash
         run: |
           shopt -s nullglob
-          dmgs=(release/macos/NetPilot-Rules-Test-*.dmg)
+          dmgs=(release/macos/NetPilot-*.dmg)
           if (( ${#dmgs[@]} != 1 )); then
             echo "Expected exactly one macOS DMG" >&2
             exit 1
@@ -143,18 +180,26 @@ jobs:
             release/windows/NetPilotSetup.exe
             release/windows/NetPilot.msi
             release/windows/NetPilot-windows-x64-portable.zip
-            release/windows/NetPilotDriverTest.cer
           )
           for asset in "${windows[@]}"; do
             test -s "$asset" || { echo "Missing or empty: $asset" >&2; exit 1; }
           done
           test -s "${dmgs[0]}"
+          if find release -type f \( -iname '*.cer' -o -iname '*.sys' \) | grep -q .; then
+            echo 'Unexpected driver or test certificate in release assets.' >&2
+            exit 1
+          fi
+          unzip -Z1 release/windows/NetPilot-windows-x64-portable.zip > release/windows-portable-contents.txt
+          if grep -Ei '(^|/)driver/|\.(cer|sys)$' release/windows-portable-contents.txt; then
+            echo 'Unexpected driver or certificate in Windows portable ZIP.' >&2
+            exit 1
+          fi
           for asset in "${dmgs[0]}" "${windows[@]}"; do
             digest="$(sha256sum "$asset" | cut -d ' ' -f1)"
             printf '%s  %s\n' "$digest" "$(basename "$asset")"
           done > release/SHA256SUMS.txt
 
-      - name: Create or update GitHub prerelease
+      - name: Create GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -167,16 +212,27 @@ jobs:
           python3 .github/scripts/generate_release_notes.py \
             --tag "$RELEASE_TAG" --repository "$GH_REPO" > "$notes_file"
           test -s "$notes_file"
-          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
-            if [[ "$(gh release view "$RELEASE_TAG" --json isPrerelease --jq .isPrerelease)" != true ]]; then
-              echo "Refusing to replace assets on a non-prerelease" >&2
+          if [[ "$RELEASE_TAG" == *-* ]]; then
+            if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+              if [[ "$(gh release view "$RELEASE_TAG" --json isPrerelease --jq .isPrerelease)" != true ]]; then
+                echo "Refusing to replace assets on a non-prerelease" >&2
+                exit 1
+              fi
+              gh release upload "$RELEASE_TAG" "${assets[@]}" --clobber
+              gh release edit "$RELEASE_TAG" --notes-file "$notes_file"
+            else
+              gh release create "$RELEASE_TAG" "${assets[@]}" \
+                --verify-tag --prerelease \
+                --title "NetPilot $RELEASE_TAG (test build)" \
+                --notes-file "$notes_file"
+            fi
+          else
+            if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+              echo "Refusing to overwrite an existing stable release" >&2
               exit 1
             fi
-            gh release upload "$RELEASE_TAG" "${assets[@]}" --clobber
-            gh release edit "$RELEASE_TAG" --notes-file "$notes_file"
-          else
             gh release create "$RELEASE_TAG" "${assets[@]}" \
-              --verify-tag --prerelease \
-              --title "NetPilot $RELEASE_TAG (test build)" \
+              --verify-tag --latest \
+              --title "NetPilot $RELEASE_TAG" \
               --notes-file "$notes_file"
           fi

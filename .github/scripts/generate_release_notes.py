@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build test-release notes from commits since the preceding reachable tag."""
+"""Build desktop release notes from a curated changelog and commit history."""
 
 from __future__ import annotations
 
@@ -99,7 +99,8 @@ def release_notes(tag: str, repository: str) -> str:
         commit_url = f"https://github.com/{repository}/commit/{sha}"
         groups[kind].append(f"- {escape_markdown(title)} ([{sha[:7]}]({commit_url}))")
 
-    lines = [f"NetPilot {tag} test build.", ""]
+    is_prerelease = "-" in tag
+    lines = [f"NetPilot {tag} {'test build' if is_prerelease else 'release'}.", ""]
     curated = curated_changelog(tag)
     if curated:
         lines.extend(("## Release changelog", "", curated, ""))
@@ -128,14 +129,16 @@ def release_notes(tag: str, repository: str) -> str:
         )
     lines.extend(
         (
-            "## Test package notes",
+            "## Package notes",
             "",
-            "- **macOS:** This DMG includes Rules, dependency discovery, Sub-rules, and Networks. App Routing is unavailable. It is Apple Development signed, not Developer ID notarized; installation and helper approval may require Privacy & Security.",
-            "- **Windows:** The WFP driver uses the test certificate included in this release. Install on a test machine in Test Mode after trusting that certificate. Live routing and installer acceptance remain pending.",
+            "- **macOS:** This DMG includes destination Rules, dependency discovery, Sub-rules, and Networks. It is Apple Development signed and unnotarized; installation and helper approval may require Privacy & Security.",
+            "- **Windows:** The package includes destination routing through a privileged service. Installation requires administrator approval. No WFP driver or Test Mode is required.",
             "- Verify downloads against `SHA256SUMS.txt`.",
             "",
         )
     )
+    if is_prerelease:
+        lines.extend(("Windows live routing and installer acceptance remain pending.", ""))
     return "\n".join(lines)
 
 

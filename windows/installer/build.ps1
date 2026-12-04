@@ -9,6 +9,13 @@ if (-not (Get-Command wix -ErrorAction SilentlyContinue)) {
 $out = Join-Path $PSScriptRoot 'out'
 New-Item -ItemType Directory -Force $out | Out-Null
 $publishRoot = (Resolve-Path $PublishDir).Path.TrimEnd('\')
+if (Test-Path (Join-Path $publishRoot 'driver')) {
+  throw 'Stale WFP driver files found in the build output. Clean the Windows build before packaging.'
+}
+$pubspec = Get-Content (Join-Path $PSScriptRoot '..\..\pubspec.yaml') -Raw
+$versionMatch = [regex]::Match($pubspec, '(?m)^version:\s*(\d+\.\d+\.\d+)\+\d+\s*$')
+if (-not $versionMatch.Success) { throw 'Could not read the app version from pubspec.yaml.' }
+$packageVersion = $versionMatch.Groups[1].Value
 $files = @(Get-ChildItem $publishRoot -File -Recurse | Sort-Object FullName)
 if (-not $files) { throw "No Windows build files found in $publishRoot" }
 if (-not ($files | Where-Object Name -eq 'NetPilotMaintenance.exe')) {
@@ -65,7 +72,7 @@ foreach ($file in $files) {
 $harvest = Join-Path $out 'NetPilotFiles.generated.wxs'
 $document.Save($harvest)
 $msi = Join-Path $out 'NetPilot.msi'
-wix build "$PSScriptRoot\Package.wxs" $harvest -arch x64 -o $msi
+wix build "$PSScriptRoot\Package.wxs" $harvest -arch x64 -d "NetPilotVersion=$packageVersion" -o $msi
 if ($LASTEXITCODE -ne 0) { throw 'WiX MSI build failed.' }
-wix build "$PSScriptRoot\Bundle.wxs" -arch x64 -ext WixToolset.Bal.wixext -d "NetPilotMsi=$msi" -o (Join-Path $out 'NetPilotSetup.exe')
+wix build "$PSScriptRoot\Bundle.wxs" -arch x64 -ext WixToolset.Bal.wixext -d "NetPilotVersion=$packageVersion" -d "NetPilotMsi=$msi" -o (Join-Path $out 'NetPilotSetup.exe')
 if ($LASTEXITCODE -ne 0) { throw 'WiX bootstrapper build failed.' }

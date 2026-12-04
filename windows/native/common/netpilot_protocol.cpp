@@ -1,22 +1,13 @@
 #include "netpilot_protocol.h"
 
-#include <algorithm>
-#include <cctype>
 #include <cstring>
-#include <filesystem>
 #include <regex>
-#include <unordered_set>
 
 namespace netpilot {
 
 void BufferWriter::WriteU8(uint8_t value) { bytes_.push_back(value); }
 
 void BufferWriter::WriteU32(uint32_t value) {
-  const auto* begin = reinterpret_cast<const uint8_t*>(&value);
-  bytes_.insert(bytes_.end(), begin, begin + sizeof(value));
-}
-
-void BufferWriter::WriteU64(uint64_t value) {
   const auto* begin = reinterpret_cast<const uint8_t*>(&value);
   bytes_.insert(bytes_.end(), begin, begin + sizeof(value));
 }
@@ -33,13 +24,6 @@ bool BufferReader::ReadU8(uint8_t* value) {
 }
 
 bool BufferReader::ReadU32(uint32_t* value) {
-  if (offset_ + sizeof(*value) > bytes_.size()) return false;
-  std::memcpy(value, bytes_.data() + offset_, sizeof(*value));
-  offset_ += sizeof(*value);
-  return true;
-}
-
-bool BufferReader::ReadU64(uint64_t* value) {
   if (offset_ + sizeof(*value) > bytes_.size()) return false;
   std::memcpy(value, bytes_.data() + offset_, sizeof(*value));
   offset_ += sizeof(*value);
@@ -85,112 +69,17 @@ bool DecodeRoutes(BufferReader* reader, std::vector<RouteSpec>* routes) {
   return reader->done();
 }
 
-void EncodeAppRules(bool master_enabled, const std::string& hash,
-                    const std::vector<AppRuleSpec>& rules,
-                    BufferWriter* writer) {
-  writer->WriteU8(master_enabled ? 1 : 0);
-  writer->WriteString(hash);
-  writer->WriteU32(static_cast<uint32_t>(rules.size()));
-  for (const auto& rule : rules) {
-    writer->WriteString(rule.id);
-    writer->WriteString(rule.interface_luid);
-    writer->WriteString(rule.policy);
-    writer->WriteU8(rule.enabled ? 1 : 0);
-    writer->WriteU32(static_cast<uint32_t>(rule.executables.size()));
-    for (const auto& executable : rule.executables) {
-      writer->WriteString(executable.path);
-      writer->WriteString(executable.app_id);
-    }
-  }
-}
-
-bool DecodeAppRules(BufferReader* reader, bool* master_enabled,
-                    std::string* hash, std::vector<AppRuleSpec>* rules) {
-  uint8_t enabled = 0;
-  uint32_t count = 0;
-  if (!reader->ReadU8(&enabled) || !reader->ReadString(hash) ||
-      !reader->ReadU32(&count) || count > 1024) {
-    return false;
-  }
-  *master_enabled = enabled != 0;
-  rules->clear();
-  for (uint32_t i = 0; i < count; ++i) {
-    AppRuleSpec rule;
-    uint8_t rule_enabled = 0;
-    uint32_t executable_count = 0;
-    if (!reader->ReadString(&rule.id) ||
-        !reader->ReadString(&rule.interface_luid) ||
-        !reader->ReadString(&rule.policy) ||
-        !reader->ReadU8(&rule_enabled) ||
-        !reader->ReadU32(&executable_count) || executable_count > 201) {
-      return false;
-    }
-    rule.enabled = rule_enabled != 0;
-    for (uint32_t j = 0; j < executable_count; ++j) {
-      AppExecutable executable;
-      if (!reader->ReadString(&executable.path) ||
-          !reader->ReadString(&executable.app_id)) {
-        return false;
-      }
-      rule.executables.push_back(std::move(executable));
-    }
-    rules->push_back(std::move(rule));
-  }
-  return reader->done();
-}
-
 void EncodeStatus(const ServiceStatus& status, BufferWriter* writer) {
   writer->WriteU8(status.service_ready);
-  writer->WriteU8(status.driver_ready);
-  writer->WriteU8(status.engine_ready);
-  writer->WriteU8(status.proxy_running);
-  writer->WriteU8(status.reboot_required);
-  writer->WriteU8(status.test_mode);
-  writer->WriteString(status.applied_hash);
   writer->WriteString(status.message);
-  writer->WriteU32(status.active_flows);
-  writer->WriteU64(status.bytes_in);
-  writer->WriteU64(status.bytes_out);
-  writer->WriteU32(static_cast<uint32_t>(status.rule_metrics.size()));
-  for (const auto& metric : status.rule_metrics) {
-    writer->WriteString(metric.id);
-    writer->WriteU32(metric.active_flows);
-    writer->WriteU64(metric.bytes_in);
-    writer->WriteU64(metric.bytes_out);
-    writer->WriteString(metric.last_error);
-  }
 }
 
 bool DecodeStatus(BufferReader* reader, ServiceStatus* status) {
-  uint8_t service = 0, driver = 0, engine = 0, proxy = 0, reboot = 0,
-          test_mode = 0;
-  if (!reader->ReadU8(&service) || !reader->ReadU8(&driver) ||
-      !reader->ReadU8(&engine) || !reader->ReadU8(&proxy) ||
-      !reader->ReadU8(&reboot) || !reader->ReadU8(&test_mode) ||
-      !reader->ReadString(&status->applied_hash) ||
-      !reader->ReadString(&status->message) ||
-      !reader->ReadU32(&status->active_flows) ||
-      !reader->ReadU64(&status->bytes_in) ||
-      !reader->ReadU64(&status->bytes_out)) {
+  uint8_t service = 0;
+  if (!reader->ReadU8(&service) || !reader->ReadString(&status->message)) {
     return false;
   }
   status->service_ready = service != 0;
-  status->driver_ready = driver != 0;
-  status->engine_ready = engine != 0;
-  status->proxy_running = proxy != 0;
-  status->reboot_required = reboot != 0;
-  status->test_mode = test_mode != 0;
-  uint32_t metric_count = 0;
-  if (!reader->ReadU32(&metric_count) || metric_count > 1024) return false;
-  for (uint32_t i = 0; i < metric_count; ++i) {
-    ServiceStatus::RuleMetric metric;
-    if (!reader->ReadString(&metric.id) ||
-        !reader->ReadU32(&metric.active_flows) ||
-        !reader->ReadU64(&metric.bytes_in) ||
-        !reader->ReadU64(&metric.bytes_out) ||
-        !reader->ReadString(&metric.last_error)) return false;
-    status->rule_metrics.push_back(std::move(metric));
-  }
   return reader->done();
 }
 
@@ -284,35 +173,6 @@ bool IsValidRoute(const RouteSpec& route, std::string* error) {
     *error = "invalid route tag";
   else
     return true;
-  return false;
-}
-
-bool IsValidAppRule(const AppRuleSpec& rule, std::string* error) {
-  static const std::regex id(R"(^[A-Za-z0-9:_-]{1,160}$)");
-  static const std::regex luid(R"(^[0-9]{1,20}$)");
-  if (!std::regex_match(rule.id, id)) *error = "invalid rule id";
-  else if (!std::regex_match(rule.interface_luid, luid))
-    *error = "invalid adapter LUID";
-  else if (rule.policy != "block" && rule.policy != "fallback")
-    *error = "invalid failure policy";
-  else if (rule.executables.empty() || rule.executables.size() > 201)
-    *error = "invalid executable count";
-  else {
-    for (const auto& executable : rule.executables) {
-      std::filesystem::path path = std::filesystem::u8path(executable.path);
-      std::string extension = path.extension().string();
-      std::transform(extension.begin(), extension.end(), extension.begin(),
-                     [](unsigned char value) {
-                       return static_cast<char>(std::tolower(value));
-                     });
-      if (!path.is_absolute() || extension != ".exe" ||
-          executable.app_id.empty() || executable.app_id.size() > 32768) {
-        *error = "invalid executable identity";
-        return false;
-      }
-    }
-    return true;
-  }
   return false;
 }
 

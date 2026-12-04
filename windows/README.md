@@ -1,49 +1,35 @@
 # NetPilot for Windows
 
-Target: Windows 10 22H2 and Windows 11, x64, Win32 EXEs. The Flutter Runner is
-unelevated. `NetPilotService.exe` (LocalSystem) owns route mutation, WFP policy,
-and the TCP/UDP relay. `NetPilotWfp.sys` is the only kernel component.
-The service registers its PID through a System/Administrators-only driver IOCTL;
-the callout then attaches that PID, an owned redirect context, and WFP redirect
-records to local TCP/UDP proxy flows. This prevents proxy loops and lets other
-WFP redirectors preserve the flow chain.
+Target: Windows 10 22H2 and Windows 11 on x64. NetPilot routes destination
+hostnames, URLs, IPv4 addresses, and CIDR ranges through a chosen physical
+network adapter. The Flutter Runner stays unelevated. The LocalSystem
+`NetPilotService.exe` owns route changes through the IP Helper API and accepts
+only validated requests from the Runner over a versioned named pipe. There is
+no kernel driver, WFP proxy, or per-application routing.
 
 ## Developer build
 
-Install Visual Studio 2022 with Desktop C++, Windows 10/11 SDK, WDK, CMake,
-Flutter 3.47.4+, and WiX v4. In an elevated PowerShell:
+Install Visual Studio 2022 with Desktop C++, Windows SDK, CMake, Flutter
+3.47.4+, and WiX v4. In PowerShell:
 
 ```powershell
-.\windows\scripts\prepare_dev_machine.ps1
-# reboot when requested, then set the printed thumbprint
-$env:NETPILOT_TEST_CERT_THUMBPRINT='...'
 .\windows\scripts\build_windows.ps1
 .\windows\installer\build.ps1 -Configuration Debug
 ```
 
-The test-signed package is only for Test Mode development. Public distribution
-requires a production certificate and Microsoft Hardware Dashboard signing.
-Run the mandatory [WFP integration gate](IntegrationTests/WFP_GATE.md) before
-enabling Windows app routing for acceptance.
-Destination-route parity also requires the browser reconnect and kernel-route
-verification steps in that gate. The service and Runner must be upgraded
-together because their named-pipe contract is version 2.
+The installer requests administrator approval to install the routing service.
+Windows Test Mode and a driver certificate are not required. The Runner and
+service must be upgraded together because their named-pipe contract is version
+3. Clean an older build directory before packaging so an obsolete WFP driver
+is never copied into the installer.
 
-## CI test package
+## Release assets and acceptance
 
-The GitHub Actions artifact contains `NetPilotSetup.exe`, `NetPilot.msi`, a
-portable ZIP, and the public `NetPilotDriverTest.cer` that signed **that exact
-build**. The CI signing key is ephemeral and is never included. For a disposable
-Windows test machine, enable Test Mode and reboot, then import the supplied
-certificate into both the Local Machine Trusted Root and Trusted Publishers
-stores from an elevated PowerShell session:
+CI produces `NetPilotSetup.exe`, `NetPilot.msi`, and
+`NetPilot-windows-x64-portable.zip`. The installer is the supported path for
+routing because it installs the privileged service. A ZIP copy alone does not
+install that service.
 
-```powershell
-Import-Certificate -FilePath .\NetPilotDriverTest.cer -CertStoreLocation Cert:\LocalMachine\Root
-Import-Certificate -FilePath .\NetPilotDriverTest.cer -CertStoreLocation Cert:\LocalMachine\TrustedPublisher
-```
-
-Only then run `NetPilotSetup.exe`. Test Mode and certificate trust change the
-machine's driver security posture; use a test VM or machine, and remove the
-certificate and disable Test Mode after testing. The installer has not yet
-passed a live Windows install/upgrade/uninstall gate.
+Complete [destination-routing acceptance](IntegrationTests/DESTINATION_RULES.md)
+on Windows 11 and Windows 10 to validate real adapter and upgrade behavior. A successful CI
+build proves compilation and tests, but not route behavior on physical networks.

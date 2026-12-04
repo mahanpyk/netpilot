@@ -2,16 +2,9 @@
 
 #include <sddl.h>
 #include <winsvc.h>
-#include <fwpmu.h>
 
-#include <algorithm>
-#include <cstring>
 #include <filesystem>
-#include <sstream>
-#include <unordered_map>
-#include <iomanip>
 
-#include "../common/driver_control.h"
 #include "browser_reconnect.h"
 
 namespace {
@@ -37,55 +30,6 @@ bool WriteAll(HANDLE pipe, const void* bytes, DWORD size) {
     size -= written;
   }
   return true;
-}
-
-bool DriverReady() {
-  HANDLE device = CreateFileW(L"\\\\.\\NetPilotWfp", GENERIC_READ, 0, nullptr,
-                              OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
-  if (device == INVALID_HANDLE_VALUE) return false;
-  CloseHandle(device);
-  return true;
-}
-
-bool ConfigureDriverProxyProcess(std::string* error) {
-  HANDLE device = CreateFileW(L"\\\\.\\NetPilotWfp",
-                              GENERIC_READ | GENERIC_WRITE, 0, nullptr,
-                              OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
-  if (device == INVALID_HANDLE_VALUE) {
-    *error = "WFP Driver is not installed or not running";
-    return false;
-  }
-  NetPilotProxyProcessConfig config{kNetPilotProxyProcessConfigVersion,
-                                    GetCurrentProcessId()};
-  DWORD returned = 0;
-  const bool configured =
-      DeviceIoControl(device, IOCTL_NETPILOT_SET_PROXY_PID, &config,
-                      sizeof(config), nullptr, 0, &returned, nullptr) != FALSE;
-  const DWORD code = configured ? ERROR_SUCCESS : GetLastError();
-  CloseHandle(device);
-  if (!configured) {
-    *error = "could not register NetPilot Service with WFP Driver (" +
-             std::to_string(code) + ")";
-  }
-  return configured;
-}
-
-bool TestModeEnabled() {
-  struct CodeIntegrityInformation {
-    ULONG Length;
-    ULONG Options;
-  } information{sizeof(CodeIntegrityInformation), 0};
-  using Query = LONG(WINAPI*)(ULONG, PVOID, ULONG, PULONG);
-  Query query = nullptr;
-  const auto procedure =
-      GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "NtQuerySystemInformation");
-  static_assert(sizeof(query) == sizeof(procedure));
-  std::memcpy(&query, &procedure, sizeof(query));
-  constexpr ULONG kSystemCodeIntegrityInformation = 103;
-  constexpr ULONG kTestSign = 0x02;
-  return query && query(kSystemCodeIntegrityInformation, &information,
-                        sizeof(information), nullptr) >= 0 &&
-         (information.Options & kTestSign) != 0;
 }
 
 std::string ProcessPath(DWORD process_id) {
@@ -127,31 +71,14 @@ std::wstring Wide(const std::string& value) {
   return output;
 }
 
-std::string AppIdHex(const std::wstring& path) {
-  FWP_BYTE_BLOB* blob = nullptr;
-  if (FwpmGetAppIdFromFileName0(path.c_str(), &blob) != ERROR_SUCCESS || !blob)
-    return {};
-  std::ostringstream stream;
-  stream << std::hex << std::setfill('0');
-  for (UINT32 i = 0; i < blob->size; ++i)
-    stream << std::setw(2) << static_cast<unsigned>(blob->data[i]);
-  FwpmFreeMemory0(reinterpret_cast<void**>(&blob));
-  return stream.str();
-}
-
 }  // namespace
 
-ServiceRuntime::ServiceRuntime() : wfp_(&diagnostics_), relay_(&diagnostics_) {}
+ServiceRuntime::ServiceRuntime() = default;
 ServiceRuntime::~ServiceRuntime() { Stop(); }
 
-bool ServiceRuntime::Initialize(std::string* error) {
+bool ServiceRuntime::Initialize(std::string*) {
   routes_.Cleanup();
-  if (!ConfigureDriverProxyProcess(error) || !wfp_.Initialize(error) ||
-      !relay_.Start(error))
-    return false;
-  NotifyIpInterfaceChange(AF_INET, OnInterfaceChanged, this, FALSE,
-                          &interface_notification_);
-  diagnostics_.Log("Windows Service started; WFP engine ready");
+  diagnostics_.Log("Windows routing service started");
   return true;
 }
 
@@ -181,17 +108,11 @@ void ServiceRuntime::Run(HANDLE stop_event) {
 
 void ServiceRuntime::Stop() {
   if (stopping_.exchange(true)) return;
-  if (interface_notification_) {
-    CancelMibChangeNotify2(interface_notification_);
-    interface_notification_ = nullptr;
-  }
-  wfp_.Clear();
-  relay_.Stop();
   routes_.Cleanup();
   HANDLE wake = CreateFileW(netpilot::kPipeName, GENERIC_READ | GENERIC_WRITE,
                             0, nullptr, OPEN_EXISTING, 0, nullptr);
   if (wake != INVALID_HANDLE_VALUE) CloseHandle(wake);
-  diagnostics_.Log("Windows Service stopped; filters and routes removed");
+  diagnostics_.Log("Windows routing service stopped; managed routes removed");
 }
 
 bool ServiceRuntime::AuthorizeClient(HANDLE pipe, std::string* error) const {
@@ -287,40 +208,12 @@ std::vector<uint8_t> ServiceRuntime::Dispatch(
                        std::to_string(result.removed));
     }
     netpilot::EncodeReconcileResult(result, &writer);
-  } else if (operation == netpilot::Operation::kApplyAppRouting) {
-    netpilot::BufferReader reader(payload);
-    bool master = false;
-    std::string hash;
-    std::vector<netpilot::AppRuleSpec> rules;
-    std::string error;
-    if (!netpilot::DecodeAppRules(&reader, &master, &hash, &rules) ||
-        !ValidateRules(rules, &error)) {
-      netpilot::EncodeStatus(Status(error.empty() ? "invalid app rules" : error),
-                             &writer);
-    } else {
-      std::scoped_lock lock(mutex_);
-      relay_.Configure(rules);
-      if (wfp_.Apply(master, hash, rules, &error)) {
-        relay_.RestartFlows();
-        master_enabled_ = master;
-        applied_hash_ = hash;
-        app_rules_ = std::move(rules);
-        proxy_running_ = master;
-        diagnostics_.Log("[NetPilot App Routing] applied hash=" + hash +
-                         " rules=" + std::to_string(app_rules_.size()));
-      } else {
-        proxy_running_ = false;
-        diagnostics_.Log("[NetPilot App Routing] apply failed: " + error);
-      }
-      netpilot::EncodeStatus(Status(error), &writer);
-    }
   } else if (operation == netpilot::Operation::kDiagnostics) {
     const auto lines = diagnostics_.Snapshot();
     writer.WriteU32(static_cast<uint32_t>(lines.size()));
     for (const auto& line : lines) writer.WriteString(line);
   } else if (operation == netpilot::Operation::kCleanup) {
     std::scoped_lock lock(mutex_);
-    wfp_.Clear();
     routes_.Cleanup();
     netpilot::EncodeStatus(Status("system state cleaned"), &writer);
   } else {
@@ -333,84 +226,6 @@ netpilot::ServiceStatus ServiceRuntime::Status(
     const std::string& message) const {
   netpilot::ServiceStatus status;
   status.service_ready = true;
-  status.driver_ready = DriverReady();
-  status.engine_ready = wfp_.ready() && status.driver_ready;
-  status.proxy_running = proxy_running_ && status.engine_ready && relay_.running();
-  status.test_mode = TestModeEnabled();
-  status.applied_hash = applied_hash_;
-  for (const auto& metric : relay_.Metrics()) {
-    status.active_flows += metric.active_flows;
-    status.bytes_in += metric.bytes_in;
-    status.bytes_out += metric.bytes_out;
-    status.rule_metrics.push_back({metric.id, metric.active_flows,
-                                   metric.bytes_in, metric.bytes_out,
-                                   metric.last_error});
-  }
-  status.message = message.empty()
-                       ? status.engine_ready
-                             ? "Windows Service and WFP Driver are ready"
-                             : "WFP Driver is not installed or not running"
-                       : message;
+  status.message = message.empty() ? "Windows routing service is ready" : message;
   return status;
-}
-
-bool ServiceRuntime::ValidateRules(
-    const std::vector<netpilot::AppRuleSpec>& rules, std::string* error) const {
-  std::unordered_map<std::string, std::string> owners;
-  for (const auto& rule : rules) {
-    if (!netpilot::IsValidAppRule(rule, error)) return false;
-    if (!rule.enabled) continue;
-    for (const auto& executable : rule.executables) {
-      const auto requested_path = std::filesystem::path(Wide(executable.path));
-      std::error_code path_error;
-      const auto canonical =
-          std::filesystem::weakly_canonical(requested_path, path_error);
-      if (path_error || !std::filesystem::is_regular_file(canonical) ||
-          _wcsicmp(canonical.c_str(), requested_path.c_str()) != 0 ||
-          AppIdHex(canonical.wstring()) != executable.app_id) {
-        *error = "executable path or WFP App ID failed service validation";
-        return false;
-      }
-      const auto executable_wide_path = Wide(executable.path);
-      const auto name = std::filesystem::path(executable_wide_path).filename();
-      if (_wcsicmp(name.c_str(), L"NetPilotService.exe") == 0 ||
-          _wcsicmp(name.c_str(), L"netpilot_desktop.exe") == 0 ||
-          _wcsicmp(name.c_str(), L"NetPilotMaintenance.exe") == 0) {
-        *error = "NetPilot components cannot be selected for app routing";
-        return false;
-      }
-      std::string key = executable.app_id;
-      std::transform(key.begin(), key.end(), key.begin(),
-                     [](unsigned char value) {
-                       return static_cast<char>(std::tolower(value));
-                     });
-      const auto found = owners.find(key);
-      if (found != owners.end() && found->second != rule.interface_luid) {
-        *error = "WFP App ID overlaps rules on different adapters";
-        return false;
-      }
-      owners[key] = rule.interface_luid;
-    }
-  }
-  return true;
-}
-
-void WINAPI ServiceRuntime::OnInterfaceChanged(PVOID context,
-                                                PMIB_IPINTERFACE_ROW,
-                                                MIB_NOTIFICATION_TYPE) {
-  auto* runtime = static_cast<ServiceRuntime*>(context);
-  if (runtime && !runtime->stopping_) runtime->ReapplyForNetworkChange();
-}
-
-void ServiceRuntime::ReapplyForNetworkChange() {
-  std::scoped_lock lock(mutex_);
-  if (!master_enabled_) return;
-  std::string error;
-  if (!wfp_.Apply(master_enabled_, applied_hash_, app_rules_, &error)) {
-    diagnostics_.Log("[NetPilot App Routing] network-change apply failed: " +
-                     error);
-  } else {
-    diagnostics_.Log(
-        "[NetPilot App Routing] rebuilt filters after interface change");
-  }
 }

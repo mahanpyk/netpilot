@@ -13,7 +13,6 @@ add_executable(${BINARY_NAME} WIN32
   "win32_window.cpp"
   "netpilot_plugin.cpp"
   "service_client.cpp"
-  "windows_app_inspector.cpp"
   "windows_network.cpp"
   "../native/common/netpilot_protocol.cpp"
   "${FLUTTER_MANAGED_DIR}/generated_plugin_registrant.cc"
@@ -39,7 +38,7 @@ target_compile_definitions(${BINARY_NAME} PRIVATE "NOMINMAX" "WIN32_LEAN_AND_MEA
 # dependencies here.
 target_link_libraries(${BINARY_NAME} PRIVATE flutter flutter_wrapper_app)
 target_link_libraries(${BINARY_NAME} PRIVATE "dwmapi.lib")
-target_link_libraries(${BINARY_NAME} PRIVATE "crypt32.lib" "dnsapi.lib" "fwpuclnt.lib" "iphlpapi.lib" "ole32.lib" "shell32.lib" "windowscodecs.lib" "wintrust.lib" "ws2_32.lib")
+target_link_libraries(${BINARY_NAME} PRIVATE "dnsapi.lib" "iphlpapi.lib" "ole32.lib" "shell32.lib" "ws2_32.lib")
 target_include_directories(${BINARY_NAME} PRIVATE "${CMAKE_SOURCE_DIR}")
 
 # Run the Flutter tool portions of the build. This must not be removed.

@@ -1,10 +1,8 @@
 #include <windows.h>
-#include <newdev.h>
 #include <shlobj.h>
 #include <winsvc.h>
 
 #include <filesystem>
-#include <cstring>
 #include <iostream>
 #include <string>
 #include <vector>
@@ -27,24 +25,6 @@ bool IsElevated() {
     CloseHandle(token);
   }
   return elevated != FALSE;
-}
-
-bool TestModeEnabled() {
-  struct CodeIntegrityInformation {
-    ULONG Length;
-    ULONG Options;
-  } information{sizeof(CodeIntegrityInformation), 0};
-  using Query = LONG(WINAPI*)(ULONG, PVOID, ULONG, PULONG);
-  Query query = nullptr;
-  const auto procedure =
-      GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "NtQuerySystemInformation");
-  static_assert(sizeof(query) == sizeof(procedure));
-  std::memcpy(&query, &procedure, sizeof(query));
-  constexpr ULONG kSystemCodeIntegrityInformation = 103;
-  constexpr ULONG kTestSign = 0x02;
-  return query && query(kSystemCodeIntegrityInformation, &information,
-                        sizeof(information), nullptr) >= 0 &&
-         (information.Options & kTestSign) != 0;
 }
 
 std::filesystem::path ExecutableDirectory() {
@@ -129,61 +109,6 @@ void RemoveSystemState() {
   }
 }
 
-bool InstallDriver(const std::filesystem::path& inf, bool* reboot) {
-  using InstallDriver = BOOL(WINAPI*)(HWND, LPCWSTR, DWORD, PBOOL);
-  HMODULE newdev = LoadLibraryW(L"newdev.dll");
-  if (!newdev) return false;
-  InstallDriver install = nullptr;
-  const auto procedure = GetProcAddress(newdev, "DiInstallDriverW");
-  static_assert(sizeof(install) == sizeof(procedure));
-  std::memcpy(&install, &procedure, sizeof(install));
-  if (!install) {
-    FreeLibrary(newdev);
-    return false;
-  }
-  BOOL restart = FALSE;
-  const BOOL result = install(nullptr, inf.c_str(), DIIRFLAG_FORCE_INF, &restart);
-  FreeLibrary(newdev);
-  *reboot = restart != FALSE;
-  return result != FALSE;
-}
-
-bool StartKernelDriver() {
-  SC_HANDLE manager = OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT);
-  if (!manager) return false;
-  SC_HANDLE service = OpenServiceW(manager, L"NetPilotWfp",
-                                   SERVICE_START | SERVICE_QUERY_STATUS);
-  if (!service) {
-    CloseServiceHandle(manager);
-    return false;
-  }
-  const bool started = StartServiceW(service, 0, nullptr) != FALSE ||
-                       GetLastError() == ERROR_SERVICE_ALREADY_RUNNING;
-  CloseServiceHandle(service);
-  CloseServiceHandle(manager);
-  return started;
-}
-
-bool RemoveDriver(const std::filesystem::path& inf, bool* reboot) {
-  using UninstallDriver = BOOL(WINAPI*)(HWND, LPCWSTR, DWORD, PBOOL);
-  HMODULE newdev = LoadLibraryW(L"newdev.dll");
-  if (!newdev) return false;
-  UninstallDriver uninstall = nullptr;
-  const auto procedure = GetProcAddress(newdev, "DiUninstallDriverW");
-  static_assert(sizeof(uninstall) == sizeof(procedure));
-  std::memcpy(&uninstall, &procedure, sizeof(uninstall));
-  if (!uninstall) {
-    FreeLibrary(newdev);
-    return false;
-  }
-  BOOL restart = FALSE;
-  const BOOL result = uninstall(nullptr, inf.c_str(), 0, &restart);
-  const DWORD error = GetLastError();
-  FreeLibrary(newdev);
-  *reboot = restart != FALSE;
-  return result != FALSE || error == ERROR_NOT_FOUND;
-}
-
 }  // namespace
 
 int wmain(int argc, wchar_t** argv) {
@@ -194,25 +119,15 @@ int wmain(int argc, wchar_t** argv) {
   if (argc != 2) return ERROR_BAD_ARGUMENTS;
   const auto directory = ExecutableDirectory();
   const auto service = directory / L"NetPilotService.exe";
-  const auto inf = directory / L"driver" / L"NetPilotWfp.inf";
   const std::wstring operation = argv[1];
-  bool reboot = false;
   if (operation == L"install" || operation == L"repair") {
-    if (!TestModeEnabled()) {
-      std::wcerr << L"NetPilot's development driver requires Windows Test "
-                    L"Mode. Enable Test Mode and reboot before installation.\n";
-      return ERROR_DRIVER_BLOCKED;
-    }
-    if (!InstallDriver(inf, &reboot) || (!reboot && !StartKernelDriver()) ||
-        !InstallService(service, reboot))
-      return 1;
+    if (!InstallService(service, false)) return 1;
   } else if (operation == L"remove") {
     RequestCleanup();
     StopAndDeleteService();
-    RemoveDriver(inf, &reboot);
     RemoveSystemState();
   } else {
     return ERROR_BAD_ARGUMENTS;
   }
-  return reboot ? ERROR_SUCCESS_REBOOT_REQUIRED : ERROR_SUCCESS;
+  return ERROR_SUCCESS;
 }
