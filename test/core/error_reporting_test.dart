@@ -1,10 +1,28 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:netpilot_desktop/core/error_reporting.dart';
 
 void main() {
+  test('reporting handlers are installed only for configured builds', () async {
+    final previousFramework = FlutterError.onError;
+    final previousPlatform = PlatformDispatcher.instance.onError;
+    addTearDown(() {
+      FlutterError.onError = previousFramework;
+      PlatformDispatcher.instance.onError = previousPlatform;
+    });
+
+    ErrorReporting('').installHandlers();
+    expect(FlutterError.onError, same(previousFramework));
+    expect(PlatformDispatcher.instance.onError, same(previousPlatform));
+
+    ErrorReporting('https://public@example.invalid/42').installHandlers();
+    expect(FlutterError.onError, isNot(same(previousFramework)));
+    expect(PlatformDispatcher.instance.onError, isNot(same(previousPlatform)));
+  });
+
   test('an opted-in build sends only sanitized error data', () async {
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     addTearDown(() => server.close(force: true));
