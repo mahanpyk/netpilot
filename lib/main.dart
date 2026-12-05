@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import 'app/netpilot_app.dart';
+import 'core/error_reporting.dart';
 import 'core/platform/network_platform.dart';
 import 'features/routing_rules/data/rules_repository.dart';
 import 'features/routing_rules/data/routing_mode_repository.dart';
@@ -12,6 +13,10 @@ import 'features/routing_rules/domain/routing_mode.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  final errors = ErrorReporting(
+    const String.fromEnvironment('NETPILOT_ERROR_DSN'),
+  );
+  errors.installHandlers();
 
   final usesNativeDesktopBridge =
       !kIsWeb &&
@@ -25,6 +30,7 @@ Future<void> main() async {
     platform: platform,
     rulesRepository: FileRulesRepository(),
     routingModeRepository: FileRoutingModeRepository(),
+    onError: errors.record,
   );
 
   Future<void>? startup;
@@ -44,7 +50,8 @@ Future<void> main() async {
         await platform.setRoutingModeStatus(controller.routingMode.name);
       }
     });
-    modeChangeChain = operation.catchError((Object error) {
+    modeChangeChain = operation.catchError((Object error, StackTrace stack) {
+      errors.record(error, stack, 'routing-mode');
       debugPrint('[NetPilot] Routing mode change failed: $error');
     });
     return operation;
@@ -73,7 +80,8 @@ Future<void> main() async {
             if (startup case final pendingStartup?) await pendingStartup;
             await modeChangeChain;
             await platform.completeQuit();
-          })().catchError((Object error) {
+          })().catchError((Object error, StackTrace stack) {
+            errors.record(error, stack, 'quit');
             debugPrint('[NetPilot] Quit failed: $error');
           }),
         );

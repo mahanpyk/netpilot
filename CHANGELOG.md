@@ -5,6 +5,12 @@ release notes also include links to individual commits.
 
 ## [Unreleased]
 
+### Added
+
+- Allow internal desktop builds to send sanitized Dart errors to a
+  Sentry-compatible monitoring project. Maintainers can receive new GlitchTip
+  error groups and CI preview results in the NetPilot Telegram bot.
+
 ## [v1.1.0] - 2026-12-05
 
 ### Added

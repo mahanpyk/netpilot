@@ -1,0 +1,67 @@
+name: NetPilot repair preview
+
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, ready_for_review]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: netpilot-preview-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  compare:
+    if: github.event_name == 'workflow_dispatch' || (github.event.pull_request.head.repo.full_name == github.repository && (github.event.pull_request.user.login == github.repository_owner || github.event.pull_request.user.login == 'copilot-swe-agent[bot]'))
+    runs-on: macos-15
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: before
+            ref: ${{ github.event.pull_request.base.sha || github.event.repository.default_branch }}
+          - name: after
+            ref: ${{ github.event.pull_request.head.sha || github.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.ref }}
+          persist-credentials: false
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: 3.47.4
+          cache: true
+      - name: Resolve and check Flutter
+        shell: bash
+        run: |
+          set -o pipefail
+          mkdir -p preview
+          git rev-parse HEAD > preview/commit.txt
+          flutter pub get 2>&1 | tee preview/pub-get.txt
+          analyze=0
+          tests=0
+          flutter analyze 2>&1 | tee preview/analyze.txt || analyze=$?
+          flutter test --reporter expanded 2>&1 | tee preview/tests.txt || tests=$?
+          printf 'Analyzer exit code %s\nTests exit code %s\n' "$analyze" "$tests" > preview/result.txt
+          test "$analyze" -eq 0 && test "$tests" -eq 0
+      - name: Build the macOS preview
+        if: matrix.name == 'after'
+        run: |
+          flutter build macos --debug
+          ditto -c -k --keepParent build/macos/Build/Products/Debug/netpilot_desktop.app preview/NetPilot-macOS-debug.zip
+      - name: Upload build and verification evidence
+        uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: NetPilot-${{ matrix.name }}
+          path: preview/
+          if-no-files-found: error
+          retention-days: 14
+
+  windows:
+    if: github.event_name == 'workflow_dispatch' || (github.event.pull_request.head.repo.full_name == github.repository && (github.event.pull_request.user.login == github.repository_owner || github.event.pull_request.user.login == 'copilot-swe-agent[bot]'))
+    uses: ./.github/workflows/windows-build.yml
