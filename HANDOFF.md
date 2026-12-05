@@ -149,6 +149,17 @@ acceptance gate. Historical decisions are in Git and `CHANGELOG.md`.
   The macOS build uses repository signing secrets and checks the package
   contains only the destination-routing application and helper.
 
+## Telegram reports and error monitoring
+
+- `.github/workflows/telegram-reports.yml` and
+  `.github/scripts/telegram_reports.py` connect the owner's direct Telegram
+  chat to public GitHub issues, CI status, and preview artifacts.
+- `.github/workflows/repair-preview.yml` checks the base and proposed commits
+  and uploads a macOS debug app, Windows packages, and check reports.
+- `lib/core/error_reporting.dart` supports internal desktop builds configured
+  with a GlitchTip-compatible DSN. The Actions poll can notify Telegram about
+  new error groups. See [Telegram reports setup](docs/development/telegram-reports.md).
+
 ## Known limitations
 
 - IPv4 destination routes are global to the OS. Sites sharing an IP cannot be
@@ -163,6 +174,9 @@ acceptance gate. Historical decisions are in Git and `CHANGELOG.md`.
   Privacy & Security approval may be needed on a second Mac.
 
 ## Changelog
+
+- **2026-12-06 — Telegram reports.** Added owner-only issue intake, CI and
+  artifact notices, and optional GlitchTip desktop error alerts.
 
 - **2026-12-05 — NetPilot 1.1.0.** Versioned destination groups, retired
   App Routing, removed the Windows test-signed driver and macOS System

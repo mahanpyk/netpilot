@@ -23,12 +23,15 @@ class NetPilotController extends ChangeNotifier {
     DependencyScanner? dependencyScanner,
     this._resolutionTimeout = const Duration(seconds: 10),
     Uuid? uuid,
+    void Function(Object error, StackTrace? stackTrace, String operation)?
+    onError,
   }) : _routingModeRepository =
            routingModeRepository ?? MemoryRoutingModeRepository(),
        _parser = parser ?? const DestinationParser(),
        _reconciler = reconciler ?? const RouteReconciler(),
        _dependencyScanner = dependencyScanner ?? HttpDependencyScanner(),
-       _uuid = uuid ?? const Uuid();
+       _uuid = uuid ?? const Uuid(),
+       _onError = onError;
 
   final NetworkPlatform _platform;
   final RulesRepository _rulesRepository;
@@ -37,6 +40,7 @@ class NetPilotController extends ChangeNotifier {
   final RouteReconciler _reconciler;
   final DependencyScanner _dependencyScanner;
   final Uuid _uuid;
+  final void Function(Object, StackTrace?, String)? _onError;
   final Duration _resolutionTimeout;
   static final _groupListHeading = RegExp(
     r'^[ \t]*(?:IP Addresses|Domains):[ \t]*',
@@ -94,8 +98,9 @@ class NetPilotController extends ChangeNotifier {
         await applyAll();
       });
       await applyAll();
-    } catch (e) {
-      _bannerError = e.toString();
+    } catch (error, stackTrace) {
+      _onError?.call(error, stackTrace, 'startup');
+      _bannerError = error.toString();
     } finally {
       _loading = false;
       notifyListeners();
@@ -980,6 +985,7 @@ class NetPilotController extends ChangeNotifier {
       ];
       _bannerError = errors.isEmpty ? null : errors.join('\n');
     } catch (error, stackTrace) {
+      _onError?.call(error, stackTrace, 'route-reconcile');
       debugPrint('[NetPilot] Route reconcile threw: $error');
       debugPrintStack(stackTrace: stackTrace);
       _bannerError = error.toString();
