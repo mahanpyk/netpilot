@@ -23,15 +23,13 @@ class NetPilotController extends ChangeNotifier {
     DependencyScanner? dependencyScanner,
     this._resolutionTimeout = const Duration(seconds: 10),
     Uuid? uuid,
-    void Function(Object error, StackTrace? stackTrace, String operation)?
-    onError,
+    this._onError,
   }) : _routingModeRepository =
            routingModeRepository ?? MemoryRoutingModeRepository(),
        _parser = parser ?? const DestinationParser(),
        _reconciler = reconciler ?? const RouteReconciler(),
        _dependencyScanner = dependencyScanner ?? HttpDependencyScanner(),
-       _uuid = uuid ?? const Uuid(),
-       _onError = onError;
+       _uuid = uuid ?? const Uuid();
 
   final NetworkPlatform _platform;
   final RulesRepository _rulesRepository;
